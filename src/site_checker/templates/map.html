@@ -1,267 +1,628 @@
-{% extends "base.html" %}
-{% block title %}Карта доступности · Site Checker{% endblock %}
-{% block head %}
-<script src="/static/vendor/d3-array.min.js"></script>
-<script src="/static/vendor/d3-geo.min.js"></script>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site Checker</title>
+<script src="/static/vendor/d3.min.js"></script>
 <script src="/static/vendor/topojson-client.min.js"></script>
 <style>
 :root {
-  --sea: #eef2f7; --land: #d9dee6; --land-line: #fff;
-  --c-ok: #22c55e; --c-warn: #f59e0b; --c-bad: #ef4444; --c-proxy: #94a3b8; --c-nodata: #cbd5e1;
-  --t-ok: #bbf7d0; --t-warn: #fde68a; --t-bad: #fecaca; --t-proxy: #e2e8f0; --t-nodata: #e5e7eb;
+  --bg: #070b14; --panel: #0e1524; --panel-2: #131c2f; --line: #1e2a40; --text: #e6edf7; --muted: #8796ad;
+  --ocean-1: #0d1a30; --ocean-2: #070d1a; --land: #18243a; --land-line: #0a1120; --grat: #ffffff0d;
+  --ok: #22c55e; --warn: #f5a524; --bad: #ff4d5e; --proxy: #64748b; --nodata: #3b4760; --accent: #5b8cff;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --sea: #0b1220; --land: #1f2937; --land-line: #0b1220;
-    --c-ok: #4ade80; --c-warn: #fbbf24; --c-bad: #f87171; --c-proxy: #64748b; --c-nodata: #475569;
-    --t-ok: #14532d; --t-warn: #713f12; --t-bad: #7f1d1d; --t-proxy: #334155; --t-nodata: #273244;
-  }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+button, .btn { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+button:hover, .btn:hover { border-color: #33476b; text-decoration: none; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button[disabled] { opacity: .5; cursor: default; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, #0b1220, var(--bg)); position: relative; z-index: 6; }
+.title { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+.title .live { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.title .live.hist { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+.title small { color: var(--muted); font-weight: 500; font-size: 13px; }
+.kpis { display: flex; gap: 22px; flex-wrap: wrap; }
+.kpi { display: flex; flex-direction: column; }
+.kpi b { font-size: 20px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.kpi span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.kpi.ok b { color: var(--ok); } .kpi.bad b { color: var(--bad); } .kpi.gray b { color: #b7c3d6; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; position: relative; }
+.chip-alarm { background: #2a0f16; border-color: #5c1a26; color: #ffb3bb; }
+.chip-alarm.none { background: #0f2418; border-color: #1d4a30; color: #9ae6b4; }
+.dropdown { position: absolute; right: 0; top: 44px; width: 380px; max-height: 60vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 50px #0009; display: none; z-index: 20; }
+.dropdown.open { display: block; }
+.dd-item { padding: 10px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.dd-item:hover { background: var(--panel-2); }
+.dd-item:last-child { border-bottom: 0; }
+.ribbon { padding: 8px 20px; font-size: 13px; background: #2a1d05; color: #fcd34d; border-bottom: 1px solid #4a3508; }
+.ribbon.rep { background: #0f1d3a; color: #a9c1ff; border-color: #1e3466; display: flex; gap: 12px; align-items: center; }
+
+.stage { position: relative; height: calc(100vh - 150px); min-height: 480px; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, var(--ocean-1), var(--ocean-2) 70%); }
+#map { display: block; width: 100%; height: 100%; cursor: grab; }
+#map:active { cursor: grabbing; }
+.land { fill: var(--land); stroke: var(--land-line); stroke-width: .6; vector-effect: non-scaling-stroke; }
+.hl { stroke-width: 1.4; cursor: pointer; transition: fill .4s; }
+.hl.ok { fill: #12351f; stroke: #2f7d4a; } .hl.warn { fill: #3a2a08; stroke: #9a6a10; }
+.hl.bad { fill: #3d1016; stroke: #b3283a; } .hl.proxy, .hl.nodata { fill: #1e283b; stroke: #3b4a66; }
+.hl:hover { filter: brightness(1.3); }
+.grat { fill: none; stroke: var(--grat); vector-effect: non-scaling-stroke; }
+.clabel { fill: #c9d5e8; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; paint-order: stroke; stroke: #070b14cc; stroke-width: 3px; pointer-events: none; }
+.halo { opacity: .22; pointer-events: none; transition: fill .4s; }
+.dot { stroke: #070b14; cursor: pointer; transition: fill .4s; }
+.ok > .dot, .ok > .halo { fill: var(--ok); } .warn > .dot, .warn > .halo { fill: var(--warn); }
+.bad > .dot, .bad > .halo { fill: var(--bad); } .nodata > .dot, .nodata > .halo { fill: var(--nodata); }
+.proxy > .dot { fill: var(--bg); stroke: var(--proxy); stroke-dasharray: 2 2; } .proxy > .halo { fill: var(--proxy); }
+.pin.sel > .dot { stroke: #fff; }
+.pulse { fill: none; stroke: var(--bad); pointer-events: none; animation: pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.warn > .pulse { stroke: var(--warn); animation-duration: 2.6s; }
+@keyframes pulse { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(3.4); } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: .4; } }
+
+.zoomctl { position: absolute; right: 16px; top: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 4; }
+.zoomctl button { width: 34px; height: 34px; justify-content: center; padding: 0; background: #0e1524d9; backdrop-filter: blur(6px); }
+
+.popup { position: absolute; z-index: 8; width: 340px; max-width: calc(100% - 24px); background: #0e1524f2; backdrop-filter: blur(10px); border: 1px solid #2a3a58; border-radius: 14px; box-shadow: 0 24px 60px #000a; padding: 12px 14px; display: none; }
+.popup.show { display: block; animation: pop .14s ease-out; }
+@keyframes pop { from { opacity: 0; transform: translateY(4px); } }
+.pop-head { display: flex; align-items: center; gap: 8px; }
+.pop-head b { font-size: 15px; }
+.pop-head .x { margin-left: auto; padding: 2px 8px; }
+.pop-sub { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+.sdot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.sdot.ok { background: var(--ok); } .sdot.warn { background: var(--warn); } .sdot.bad { background: var(--bad); }
+.sdot.proxy { border: 2px dashed var(--proxy); } .sdot.nodata { background: var(--nodata); }
+.brandrow { display: grid; grid-template-columns: 1fr 70px auto; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.brandrow:first-of-type { border-top: 0; }
+.mbar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: flex; }
+.mbar i { display: block; height: 100%; }
+.pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.pill.ok { color: #86efac; background: #12351f; } .pill.warn { color: #fcd34d; background: #3a2a08; }
+.pill.bad { color: #fda4af; background: #3d1016; } .pill.proxy, .pill.nodata { color: #b7c3d6; background: #1e283b; }
+.prob { margin: 4px 0 8px; padding: 8px; background: var(--panel-2); border-radius: 10px; }
+.prob .m { font-size: 12px; color: var(--muted); }
+.prob .r { font-size: 12px; margin: 3px 0 6px; }
+.prob img { width: 100%; height: 130px; object-fit: cover; object-position: top; border-radius: 6px; border: 1px solid var(--line); display: block; }
+
+.timebar { position: absolute; left: 16px; right: 16px; bottom: 14px; z-index: 5; background: #0b1220e6; backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 8px; }
+.tb-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tb-top button { padding: 5px 9px; }
+.tb-label { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 160px; margin: 0 6px; }
+.tb-hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+.heat { display: flex; gap: 1px; height: 14px; margin-top: 8px; cursor: pointer; position: relative; }
+.heat i { flex: 1; border-radius: 2px; background: #1f3b2b; }
+.heat i.ok { background: #1c4a2e; } .heat i.warn { background: #8a5a0b; } .heat i.bad { background: #b3283a; } .heat i.proxy { background: #3b4a66; }
+.heat i.cur { outline: 2px solid #fff; outline-offset: 1px; z-index: 1; }
+.heat i.now { background: var(--accent); }
+.days { display: flex; font-size: 11px; color: var(--muted); margin-top: 4px; }
+.days span { flex: 1; border-left: 1px solid var(--line); padding-left: 4px; white-space: nowrap; overflow: hidden; }
+
+.graphcard { padding: 18px 20px 30px; }
+.graphcard h2 { font-size: 15px; margin: 0 0 2px; }
+.graphcard .sub { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+#graph { width: 100%; display: block; }
+.gnode text { fill: var(--text); font-size: 13px; }
+.gnode .cnt { fill: var(--muted); font-size: 11px; font-weight: 400; }
+.gnode .chead { fill: var(--muted); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; }
+.gnode circle { stroke: var(--bg); stroke-width: 2; }
+.gnode { cursor: pointer; }
+.glink { fill: none; stroke-linecap: round; transition: opacity .2s; cursor: pointer; }
+.glink.ok { stroke: var(--ok); opacity: .22; stroke-width: 1.4; } .glink.warn { stroke: var(--warn); opacity: .9; stroke-width: 2.6; }
+.glink.bad { stroke: var(--bad); opacity: .95; stroke-width: 3; } .glink.proxy, .glink.nodata { stroke: var(--proxy); opacity: .35; stroke-width: 1.4; stroke-dasharray: 4 4; }
+.glink.bad, .glink.warn { animation: flow 1.2s linear infinite; stroke-dasharray: 8 6; }
+@keyframes flow { to { stroke-dashoffset: -14; } }
+#graph.focus .glink { opacity: .06; } #graph.focus .glink.on { opacity: 1; }
+#graph.focus .gnode { opacity: .35; } #graph.focus .gnode.on { opacity: 1; }
+.gpill rect { rx: 9; } .gpill text { font-size: 11px; font-weight: 600; }
+.gpill.ok rect { fill: #12351f; } .gpill.ok text { fill: #86efac; }
+.gpill.warn rect { fill: #3a2a08; } .gpill.warn text { fill: #fcd34d; }
+.gpill.bad rect { fill: #3d1016; } .gpill.bad text { fill: #fda4af; }
+.gpill.proxy rect, .gpill.nodata rect { fill: #1e283b; } .gpill.proxy text, .gpill.nodata text { fill: #b7c3d6; }
+.gwrap { position: relative; }
+@media (max-width: 700px) {
+  .stage { height: 70vh; min-height: 420px; }
+  .kpis { gap: 14px; } .kpi b { font-size: 16px; }
+  .tb-hint, .title small { display: none; } .tb-label { font-size: 15px; min-width: 0; }
+  .dropdown { width: calc(100vw - 32px); }
 }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
-@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
-.mapcard { padding: 0; overflow: hidden; position: relative; }
-#map { display: block; width: 100%; height: auto; background: var(--sea); }
-.country { fill: var(--land); stroke: var(--land-line); stroke-width: .5; }
-.country.hl { stroke-width: 1; cursor: pointer; }
-.country.hl.ok { fill: var(--t-ok); } .country.hl.warn { fill: var(--t-warn); }
-.country.hl.bad { fill: var(--t-bad); } .country.hl.proxy, .country.hl.nodata { fill: var(--t-proxy); }
-.clabel { font: 600 13px system-ui, sans-serif; fill: var(--text); paint-order: stroke; stroke: var(--sea); stroke-width: 3px; pointer-events: none; }
-.dot { stroke: #fff; stroke-width: 2; cursor: pointer; transition: r .15s; }
-.dot:hover, .dot.sel { stroke: var(--text); }
-.dot.ok { fill: var(--c-ok); } .dot.warn { fill: var(--c-warn); } .dot.bad { fill: var(--c-bad); }
-.dot.proxy { fill: var(--card); stroke: var(--c-proxy); stroke-width: 2.5; stroke-dasharray: 3 2; } .dot.nodata { fill: var(--c-nodata); }
-.pulse { fill: none; stroke: var(--c-bad); stroke-width: 2; pointer-events: none; animation: pulse 1.6s ease-out infinite; transform-box: fill-box; transform-origin: center; }
-@keyframes pulse { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
-@media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: .5; } }
-.tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; white-space: nowrap; }
-.summary { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
-.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; min-width: 150px; }
-.kpi b { display: block; font-size: 24px; line-height: 1.2; }
-.kpi span { color: var(--muted); font-size: 12px; }
-@media (max-width: 600px) {
-  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .kpi { min-width: 0; padding: 8px 12px; } .kpi b { font-size: 18px; }
-}
-.kpi.ok b { color: var(--ok); } .kpi.bad b { color: var(--bad); } .kpi.gray b { color: var(--unknown); }
-.legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
-.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
-.panel h2 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.alarm { border-top: 1px solid var(--line); padding: 10px 0; }
-.alarm:first-of-type { border-top: 0; }
-.alarm .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.alarm .where { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
-.alarm img { width: 100%; height: 170px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 6px; display: block; }
-.panel { max-height: calc(100vh - 40px); overflow-y: auto; position: sticky; top: 20px; }
-@media (max-width: 980px) { .panel { max-height: none; position: static; } }
-.alarm .reason { font-size: 13px; margin-bottom: 6px; }
-.empty { color: var(--muted); padding: 8px 0; }
-.demo { background: var(--partial-bg); color: var(--partial); }
-.btnlink { display: inline-block; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
 </style>
-{% endblock %}
-{% block body %}
-<header>
-  <div>
-    <h1>Доступность сайтов по гео</h1>
-    <div class="muted" id="status">
-      {% if next_quick %}Быстрая проверка каждые {{ schedule.quick_interval_min }} мин (следующая в {{ next_quick }}) · {% endif %}
-      полная со скриншотами: {{ schedule.times | join(", ") }}
-    </div>
+</head>
+<body>
+<div class="bar">
+  <div class="title"><span class="live" id="liveDot"></span>Site Checker <small id="subtitle">доступность сайтов по гео</small></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="actions">
+    <button class="chip-alarm none" id="alarmBtn">Тревог нет</button>
+    <div class="dropdown" id="alarmList"></div>
+    <a class="btn" href="/table">Таблица</a>
+    <label class="btn" title="Загрузить ежедневные отчёты (.json) и пролистать их">Загрузить отчёты<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
+    {% if not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button></form>{% endif %}
   </div>
-  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-    <a class="btnlink" href="/table">Таблица всех зеркал</a>
-    {% if not demo %}
-    <form method="post" action="/run" style="margin:0">
-      <button {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button>
-    </form>
-    {% endif %}
-  </div>
-</header>
-
-{% if demo %}<div class="card demo">Демо-режим: данные выдуманы, чтобы показать, как будет выглядеть дашборд. Реальные проверки отключены.</div>{% endif %}
-{% if last_error %}<div class="card bad">Последний прогон упал: {{ last_error }}</div>{% endif %}
-
-<div class="summary" id="summary"></div>
-
-<div class="layout">
-  <div class="card mapcard">
-    <svg id="map" viewBox="0 0 960 520" role="img" aria-label="Карта доступности"></svg>
-    <div class="tip" id="tip"></div>
-    <div class="legend">
-      <span><i style="background:var(--c-ok)"></i>всё работает</span>
-      <span><i style="background:var(--c-warn)"></i>частично / капча</span>
-      <span><i style="background:var(--c-bad)"></i>недоступно</span>
-      <span><i style="background:var(--card);border:2px dashed var(--c-proxy);width:8px;height:8px"></i>прокси не отвечает</span>
-      <span>одна точка = один прокси</span>
-    </div>
-  </div>
-  <div class="card panel" id="panel"></div>
 </div>
+{% if demo %}<div class="ribbon">Демо-режим: данные выдуманы, чтобы показать, как будет выглядеть дашборд. Реальные проверки отключены.</div>{% endif %}
+<div class="ribbon rep" id="repRibbon" style="display:none"><span id="repText"></span><button id="backLive">Вернуться к живым данным</button></div>
+
+<section class="stage" id="stage">
+  <svg id="map" role="img" aria-label="Карта доступности"></svg>
+  <div class="zoomctl"><button id="zin" title="Приблизить">+</button><button id="zout" title="Отдалить">−</button><button id="zreset" title="Показать все регионы">⤢</button></div>
+  <div class="popup" id="popup"></div>
+  <div class="timebar">
+    <div class="tb-top">
+      <button id="pDay" title="День назад (Shift + ←)">⏮</button>
+      <button id="pHour" title="Час назад (←)">◀</button>
+      <button id="play" title="Проиграть">▶︎ Играть</button>
+      <button id="nHour" title="Час вперёд (→)">▶</button>
+      <button id="nDay" title="День вперёд (Shift + →)">⏭</button>
+      <span class="tb-label" id="tLabel">—</span>
+      <button id="toNow">Сейчас</button>
+      <a class="btn" id="dlReport" href="#" title="Скачать отчёт за этот день">Отчёт за день ↓</a>
+      <span class="tb-hint">← → час · Shift + ← → день</span>
+    </div>
+    <div class="heat" id="heat"></div>
+    <div class="days" id="days"></div>
+  </div>
+</section>
+
+<section class="graphcard">
+  <h2>Связи прокси ↔ бренды</h2>
+  <div class="sub">Каждая линия — один прокси и один бренд (все его зеркала). Наведите на узел, чтобы увидеть его связи; нажмите на линию, чтобы увидеть, что сломано.</div>
+  <div class="gwrap"><svg id="graph"></svg><div class="popup" id="gpop"></div></div>
+</section>
 
 <script>
-const STATE_RU = { ok: "всё работает", warn: "есть проблемы", bad: "недоступно", proxy: "прокси не отвечает", nodata: "нет данных" };
-const W = 960, H = 520;
-const svg = document.getElementById("map");
-const tip = document.getElementById("tip");
-const NS = "http://www.w3.org/2000/svg";
-let world = null, data = null, selected = null, projection = null;
+const LIVE_REFRESH_MS = 60000;
+const RU = { ok: "работает", warn: "есть проблемы", bad: "не работает", proxy: "прокси не отвечает", nodata: "нет данных" };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c; };
 
-function el(tag, attrs, parent) {
-  const e = document.createElementNS(NS, tag);
-  for (const k in attrs) e.setAttribute(k, attrs[k]);
-  if (parent) parent.appendChild(e);
-  return e;
+let world, snap, frames = [], idx = 0, mode = "live", playing = null, pinned = null, hoverTimer = null;
+const cache = new Map();
+const stage = document.getElementById("stage");
+const svg = d3.select("#map");
+const popup = document.getElementById("popup");
+let projection, path, zoom, gRoot, transform = d3.zoomIdentity, W = 0, H = 0, focusBox = null;
+
+// ---------- данные ----------
+async function loadFrame(i) {
+  const f = frames[i];
+  if (!f) return;
+  if (f.snapshot) return f.snapshot;
+  const key = f.at || "now";
+  if (key !== "now" && cache.has(key)) return cache.get(key);
+  const url = f.at ? "/api/map?at=" + encodeURIComponent(f.at) : "/api/map";
+  const s = await (await fetch(url, { cache: "no-store" })).json();
+  if (f.at) cache.set(key, s);
+  return s;
 }
-function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
-function draw() {
-  svg.innerHTML = "";
-  const feats = topojson.feature(world, world.objects.countries).features
-    .filter(f => f.properties.name !== "Antarctica");
-  const hl = new Map(data.countries.map(c => [c.numeric, c]));
-  // Масштаб подбираем так, чтобы все подсвеченные страны были крупно, но мир оставался узнаваемым.
-  const focus = feats.filter(f => hl.has(f.id));
+async function show(i) {
+  idx = Math.max(0, Math.min(frames.length - 1, i));
+  const s = await loadFrame(idx);
+  if (!s) return;
+  snap = s;
+  const isNow = mode === "live" && idx === frames.length - 1;
+  document.getElementById("tLabel").textContent = isNow ? "Сейчас" : (frames[idx].label || s.label);
+  document.getElementById("liveDot").classList.toggle("hist", !isNow);
+  document.getElementById("subtitle").textContent = isNow ? "доступность сайтов по гео · онлайн" : "история · " + (frames[idx].label || "");
+  const day = frames[idx].day || (s.at || "").slice(0, 10);
+  const dl = document.getElementById("dlReport");
+  dl.style.display = mode === "live" && day ? "" : "none";
+  dl.href = "/api/report/" + day + ".json";
+  renderKpis(); renderDots(); renderCountries(); renderAlarms(); renderGraph(); renderHeatCursor();
+  if (pinned) openPopupFor(pinned, true);
+  // заранее подгружаем соседние часы, чтобы листание было мгновенным
+  [idx - 1, idx + 1].forEach(j => { if (frames[j] && frames[j].at && !cache.has(frames[j].at)) loadFrame(j); });
+}
+
+async function initLive() {
+  mode = "live";
+  document.getElementById("repRibbon").style.display = "none";
+  const tl = await (await fetch("/api/timeline?days=7", { cache: "no-store" })).json();
+  frames = tl.frames.concat([{ at: null, label: "Сейчас", day: tl.frames.length ? tl.frames[tl.frames.length - 1].day : null, heat: "now" }]);
+  renderHeat();
+  await show(frames.length - 1);
+}
+
+// ---------- карта ----------
+function setupMap() {
+  const r = stage.getBoundingClientRect();
+  W = r.width; H = r.height;
+  svg.attr("viewBox", `0 0 ${W} ${H}`);
+  svg.selectAll("*").remove();
+  const defs = svg.append("defs");
+  const glow = defs.append("filter").attr("id", "glow").attr("x", "-100%").attr("y", "-100%").attr("width", "300%").attr("height", "300%");
+  glow.append("feGaussianBlur").attr("stdDeviation", 3).attr("result", "b");
+  const m = glow.append("feMerge"); m.append("feMergeNode").attr("in", "b"); m.append("feMergeNode").attr("in", "SourceGraphic");
+
+  const feats = topojson.feature(world, world.objects.countries).features.filter(f => f.properties.name !== "Antarctica");
   projection = d3.geoNaturalEarth1();
+  const hlIds = new Set(snap.countries.map(c => c.numeric));
+  const focus = feats.filter(f => hlIds.has(f.id));
+  const bottomPad = 110; // место под панель времени
   if (focus.length) {
     const [[x0, y0], [x1, y1]] = d3.geoBounds({ type: "FeatureCollection", features: focus });
-    const pad = 12;
-    const box = { type: "MultiPoint", coordinates: [[Math.max(x0 - pad, -180), Math.max(y0 - pad, -60)], [Math.min(x1 + pad, 180), Math.min(y1 + pad, 80)]] };
-    projection.fitExtent([[10, 10], [W - 10, H - 10]], box);
-  } else {
-    projection.fitExtent([[10, 10], [W - 10, H - 10]], { type: "Sphere" });
-  }
-  const path = d3.geoPath(projection);
-  const gLand = el("g", {}, svg);
-  for (const f of feats) {
-    const c = hl.get(f.id);
-    const p = el("path", { d: path(f), class: "country" + (c ? " hl " + c.state : "") }, gLand);
-    if (c) {
-      p.addEventListener("click", () => location.href = "/table?country=" + c.code);
-      p.addEventListener("mousemove", ev => showTip(ev, `<b>${esc(c.name)}</b><br>прокси: ${c.dots}, работают: ${c.ok_dots}`));
-      p.addEventListener("mouseleave", hideTip);
-    }
-  }
-  // Подписи стран
-  const gLab = el("g", {}, svg);
-  // Подпись ставим над страной, у узких стран (Чили) сбоку, чтобы не закрывать точки.
-  const placed = [];
-  for (const c of data.countries) {
+    focusBox = { type: "MultiPoint", coordinates: [[Math.max(x0 - 8, -180), Math.max(y0 - 6, -58)], [Math.min(x1 + 8, 180), Math.min(y1 + 6, 80)]] };
+  } else focusBox = { type: "Sphere" };
+  projection.fitExtent([[20, 20], [W - 20, H - bottomPad]], focusBox);
+  path = d3.geoPath(projection);
+
+  gRoot = svg.append("g");
+  gRoot.append("path").datum(d3.geoGraticule10()).attr("class", "grat").attr("d", path);
+  gRoot.append("g").attr("id", "land").selectAll("path").data(feats).join("path")
+    .attr("class", "land").attr("d", path).attr("data-id", d => d.id);
+  gRoot.append("g").attr("id", "labels");
+  gRoot.append("g").attr("id", "dots");
+
+  zoom = d3.zoom().scaleExtent([1, 12]).on("zoom", ev => {
+    transform = ev.transform;
+    gRoot.attr("transform", transform);
+    scaleMarks();
+    if (pinned) positionPopup(pinned);
+  });
+  svg.call(zoom).on("dblclick.zoom", null);
+  svg.on("click", ev => { if (ev.target === svg.node() || ev.target.classList.contains("land") && !ev.target.classList.contains("hl")) closePopup(); });
+}
+
+function mainPart(f) {
+  if (f.geometry.type !== "MultiPolygon") return f;
+  return f.geometry.coordinates.map(c => ({ type: "Feature", geometry: { type: "Polygon", coordinates: c } }))
+    .reduce((a, b) => (path.area(a) >= path.area(b) ? a : b));
+}
+
+function renderCountries() {
+  const hl = new Map(snap.countries.map(c => [c.numeric, c]));
+  d3.select("#land").selectAll("path")
+    .attr("class", d => "land" + (hl.has(d.id) ? " hl " + hl.get(d.id).state : ""))
+    .on("click", (ev, d) => { const c = hl.get(d.id); if (c) zoomToCountry(d); })
+    .on("mouseenter", null);
+  const lab = d3.select("#labels").selectAll("text").data(snap.countries, c => c.code).join("text")
+    .attr("class", "clabel").attr("text-anchor", "middle")
+    .text(c => c.name);
+  // Подписи раскладываем так, чтобы они не закрывали точки и друг друга:
+  // пробуем центр страны, потом над ней, под ней, слева и справа.
+  const feats = d3.select("#land").selectAll("path").data();
+  const pos = dotPositions();
+  const taken = [...pos.values()].map(p => ({ x0: p.x - 14, x1: p.x + 14, y0: p.y - 14, y1: p.y + 14 }));
+  const hit = b => taken.some(t => b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0);
+  lab.each(function (c) {
     const f = feats.find(f => f.id === c.numeric);
-    if (!f) continue;
-    // Берём самый крупный кусок страны, иначе острова (у Чили остров Пасхи) растягивают рамку.
-    let main = f;
-    if (f.geometry.type === "MultiPolygon") {
-      main = f.geometry.coordinates
-        .map(c => ({ type: "Feature", geometry: { type: "Polygon", coordinates: c } }))
-        .reduce((a, b) => (path.area(a) >= path.area(b) ? a : b));
+    if (!f) return;
+    const part = mainPart(f);
+    const [cx, cy] = path.centroid(part);
+    const [[bx0, by0], [bx1, by1]] = path.bounds(part);
+    const w = c.name.length * 9.5 + 10, h = 16;
+    const cands = [[cx, cy], [cx, by0 - 10], [cx, by1 + 16], [bx0 - w / 2 - 6, cy], [bx1 + w / 2 + 6, cy], [cx, cy + 22], [cx, cy - 22]];
+    let best = cands[0];
+    for (const [x, y] of cands) {
+      const b = { x0: x - w / 2, x1: x + w / 2, y0: y - h + 4, y1: y + 4 };
+      if (!hit(b)) { best = [x, y]; break; }
     }
-    const [[bx0, by0], [bx1, by1]] = path.bounds(main);
-    let x = (bx0 + bx1) / 2, y = by0 - 6, anchor = "middle";
-    if (bx1 - bx0 < 40) { x = bx0 - 6; y = by0 + (by1 - by0) * 0.25; anchor = "end"; }
-    const w = c.name.length * 7.5;
-    const left = anchor === "end" ? x - w : x - w / 2;
-    for (const p of placed) {
-      if (left < p.r && left + w > p.l && Math.abs(y - p.y) < 16) y = p.y + 16;
-    }
-    placed.push({ l: left, r: left + w, y });
-    const lab = el("text", { x, y, class: "clabel", "text-anchor": anchor }, gLab);
-    lab.textContent = c.name;
-  }
-  // Точки прокси. Несколько прокси в одном городе раскладываем по кругу.
-  const gDots = el("g", {}, svg);
-  const byPos = new Map();
-  for (const d of data.dots) {
+    taken.push({ x0: best[0] - w / 2, x1: best[0] + w / 2, y0: best[1] - h + 4, y1: best[1] + 4 });
+    d3.select(this).attr("x", best[0]).attr("y", best[1]).attr("data-y", best[1]);
+  });
+  scaleMarks();
+}
+
+function dotPositions() {
+  const groups = new Map();
+  for (const d of snap.dots) {
     if (d.lat == null) continue;
     const k = d.lat.toFixed(1) + "," + d.lon.toFixed(1);
-    if (!byPos.has(k)) byPos.set(k, []);
-    byPos.get(k).push(d);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(d);
   }
-  for (const group of byPos.values()) {
-    group.forEach((d, i) => {
-      let [x, y] = projection([d.lon, d.lat]);
-      if (group.length > 1) {
-        const a = (2 * Math.PI * i) / group.length;
-        x += 11 * Math.cos(a); y += 11 * Math.sin(a);
-      }
-      if (d.state === "bad") el("circle", { cx: x, cy: y, r: 7, class: "pulse" }, gDots);
-      const c = el("circle", { cx: x, cy: y, r: 7, class: "dot " + d.state + (selected === d.id ? " sel" : "") }, gDots);
-      c.addEventListener("click", ev => { ev.stopPropagation(); selected = d.id; draw(); renderPanel(); });
-      c.addEventListener("mousemove", ev => showTip(ev,
-        `<b>${esc(d.city || d.label)}</b> · ${esc(d.id)}<br>${STATE_RU[d.state]}${d.total ? ` · работает ${d.ok} из ${d.total}` : ""}`));
-      c.addEventListener("mouseleave", hideTip);
+  const pos = new Map();
+  for (const g of groups.values()) g.forEach((d, i) => {
+    const [x, y] = projection([d.lon, d.lat]);
+    pos.set(d.id, { x, y, off: g.length > 1 ? (2 * Math.PI * i) / g.length : null });
+  });
+  return pos;
+}
+
+function renderDots() {
+  const pos = dotPositions();
+  const g = d3.select("#dots").selectAll("g.pin").data(snap.dots.filter(d => pos.has(d.id)), d => d.id)
+    .join(enter => {
+      const e = enter.append("g").attr("class", "pin");
+      e.append("circle").attr("class", "halo");
+      e.append("circle").attr("class", "pulse");
+      e.append("circle").attr("class", "dot");
+      return e;
     });
+  g.attr("class", d => "pin " + d.state + (pinned === d.id ? " sel" : ""))
+    .each(function (d) { this.__pos = pos.get(d.id); })
+    .on("mouseenter", (ev, d) => { clearTimeout(hoverTimer); if (!pinned) openPopupFor(d.id, false); })
+    .on("mouseleave", () => { if (!pinned) hoverTimer = setTimeout(closePopup, 250); })
+    .on("click", (ev, d) => { ev.stopPropagation(); pinned = d.id; openPopupFor(d.id, true); renderDots(); });
+  g.select(".pulse").style("display", d => (d.state === "bad" || d.state === "warn") ? null : "none");
+  g.select(".dot").attr("filter", d => d.state === "bad" ? "url(#glow)" : null);
+  scaleMarks();
+}
+
+function scaleMarks() {
+  const k = transform.k;
+  d3.select("#dots").selectAll("g.pin").each(function () {
+    const p = this.__pos; if (!p) return;
+    const spread = 13 / k;
+    const x = p.off == null ? p.x : p.x + spread * Math.cos(p.off);
+    const y = p.off == null ? p.y : p.y + spread * Math.sin(p.off);
+    const s = d3.select(this);
+    s.select(".dot").attr("cx", x).attr("cy", y).attr("r", 6.5 / k).attr("stroke-width", 2 / k);
+    s.select(".halo").attr("cx", x).attr("cy", y).attr("r", 15 / k);
+    s.select(".pulse").attr("cx", x).attr("cy", y).attr("r", 7 / k).attr("stroke-width", 2 / k);
+    this.__xy = [x, y];
+  });
+  d3.select("#labels").selectAll("text").attr("font-size", 12 / k).attr("stroke-width", 3 / k)
+    .attr("y", function () { return +this.getAttribute("data-y") - 0 / k; });
+}
+
+function zoomToCountry(f) {
+  const [[x0, y0], [x1, y1]] = path.bounds(mainPart(f));
+  const k = Math.min(10, 0.7 / Math.max((x1 - x0) / W, (y1 - y0) / (H - 110)));
+  const t = d3.zoomIdentity.translate(W / 2, (H - 110) / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
+  svg.transition().duration(700).call(zoom.transform, t);
+}
+function zoomToDot(id) {
+  const n = d3.select("#dots").selectAll("g.pin").filter(d => d.id === id).node();
+  if (!n) return;
+  const [x, y] = n.__pos ? [n.__pos.x, n.__pos.y] : [W / 2, H / 2];
+  const k = Math.max(transform.k, 3.5);
+  const t = d3.zoomIdentity.translate(W / 2 - 170, (H - 110) / 2).scale(k).translate(-x, -y);
+  return svg.transition().duration(700).call(zoom.transform, t).end().catch(() => {});
+}
+
+// ---------- плашка ----------
+function proxyCard(d, closable) {
+  const links = snap.links.filter(l => l.proxy === d.id);
+  const sites = new Map(snap.sites.map(s => [s.id, s]));
+  let h = `<div class="pop-head"><span class="sdot ${d.state}"></span><b>${esc(d.city || d.label)}</b><span style="color:var(--muted)">${esc(d.country_name)}</span>
+    ${closable ? `<button class="x" onclick="closePopup()">✕</button>` : ""}</div>
+    <div class="pop-sub">прокси ${esc(d.id)} · ${d.proxy_reason ? "не отвечает" : `работает ${d.ok} из ${d.total} ${plural(d.total, "проверки", "проверок", "проверок")}`}</div>`;
+  if (d.proxy_reason) h += `<div class="prob"><div class="r">${esc(d.proxy_reason)}</div><div class="m">Сайты через этот прокси сейчас не проверить. Это не значит, что они недоступны.</div></div>`;
+  for (const l of links) {
+    const okPct = l.total ? (100 * l.ok) / l.total : 0, badPct = l.total ? (100 * l.problems.length) / l.total : 0;
+    h += `<div class="brandrow"><span>${esc(sites.get(l.site)?.label || l.site)}</span>
+      <span class="mbar"><i style="width:${okPct}%;background:var(--ok)"></i><i style="width:${badPct}%;background:var(--${l.state === "warn" ? "warn" : "bad"})"></i></span>
+      <span class="pill ${l.state}">${l.state === "ok" ? `${l.ok}/${l.total}` : RU[l.state]}</span></div>`;
+    for (const p of l.problems) h += probHtml(p);
   }
-  svg.onclick = () => { if (selected) { selected = null; draw(); renderPanel(); } };
+  return h;
 }
-
-function showTip(ev, html) {
-  const box = svg.parentElement.getBoundingClientRect();
-  tip.innerHTML = html;
-  tip.style.display = "block";
-  let x = ev.clientX - box.left + 14, y = ev.clientY - box.top + 14;
-  if (x + tip.offsetWidth > box.width) x -= tip.offsetWidth + 28;
-  tip.style.left = x + "px"; tip.style.top = y + "px";
+function probHtml(p) {
+  return `<div class="prob"><div class="m">${esc(p.mirror)} · ${esc(p.role)} · ${esc(p.when)}${p.quick ? " · быстрая проверка" : ""}</div>
+    <div class="r"><span class="pill ${p.state}">${esc(p.status_ru)}</span> ${esc(p.reason)}</div>
+    ${p.shot ? `<a href="/result/${p.shot_id}" target="_blank" title="Что видит пользователь"><img loading="lazy" src="/shot/${encodeURI(p.shot)}" alt="скриншот"></a>` : `<a href="/result/${p.result_id}" target="_blank">подробнее</a>`}</div>`;
 }
-function hideTip() { tip.style.display = "none"; }
-
-function renderSummary() {
-  const s = data.summary;
-  const box = document.getElementById("summary");
-  box.innerHTML = `
-    <div class="kpi ok"><b>${s.ok} из ${s.pairs}</b><span>проверок «зеркало × гео» в порядке</span></div>
-    <div class="kpi ${s.problems ? "bad" : "ok"}"><b>${s.problems}</b><span>проблем с сайтами</span></div>
-    <div class="kpi gray"><b>${s.proxy}</b><span>не проверено: прокси не отвечает</span></div>
-    <div class="kpi gray"><b>${esc(data.updated || "—")}</b><span>последний результат</span></div>`;
+function openPopupFor(id, isPinned) {
+  const d = snap.dots.find(x => x.id === id);
+  if (!d) return closePopup();
+  popup.innerHTML = proxyCard(d, isPinned);
+  popup.classList.add("show");
+  popup.onmouseenter = () => clearTimeout(hoverTimer);
+  popup.onmouseleave = () => { if (!pinned) hoverTimer = setTimeout(closePopup, 250); };
+  positionPopup(id);
 }
-
-function alarmHtml(a, d) {
-  return `<div class="alarm">
-    <div class="head"><span class="badge ${a.state === "bad" ? "bad" : "partial"}">${esc(a.status_ru)}</span>
-      <b>${esc(a.site)}</b></div>
-    <div class="where">${esc(a.mirror)} (${esc(a.role)}) · ${esc(d.city || d.label)} · ${esc(a.when)}${a.quick ? " · быстрая проверка" : ""}</div>
-    <div class="reason">${esc(a.reason)}</div>
-    ${a.shot ? `<a href="/result/${a.shot_id}"><img loading="lazy" src="/shot/${encodeURI(a.shot)}" alt="что видит пользователь"></a>`
-             : `<a href="/result/${a.result_id}">подробнее</a>`}
-  </div>`;
+function positionPopup(id) {
+  const n = d3.select("#dots").selectAll("g.pin").filter(d => d.id === id).node();
+  if (!n || !n.__xy) return;
+  const [x, y] = transform.apply(n.__xy);
+  const pw = popup.offsetWidth, ph = popup.offsetHeight;
+  let left = x + 18, top = y - 30;
+  if (left + pw > W - 60) left = x - pw - 18;
+  if (left < 8) left = 8;
+  top = Math.max(8, Math.min(top, H - ph - 120));
+  popup.style.left = left + "px"; popup.style.top = top + "px";
 }
+function closePopup() { popup.classList.remove("show"); if (pinned) { pinned = null; renderDots(); } }
+window.closePopup = closePopup;
 
-function renderPanel() {
-  const panel = document.getElementById("panel");
-  if (selected) {
-    const d = data.dots.find(x => x.id === selected);
-    if (!d) { selected = null; return renderPanel(); }
-    let html = `<h2><span>${esc(d.city || d.label)} <span class="muted">${esc(d.id)}</span></span><a href="#" id="close">все тревоги</a></h2>
-      <div class="muted" style="margin-bottom:8px">${STATE_RU[d.state]} · работает ${d.ok} из ${d.total} · <a href="/table?proxy=${encodeURIComponent(d.id)}">все зеркала через этот прокси</a></div>`;
-    if (d.proxy_reason) html += `<div class="alarm"><span class="badge unknown">Прокси</span> ${esc(d.proxy_reason)}</div>`;
-    html += d.problems.length ? d.problems.map(a => alarmHtml(a, d)).join("") : (d.proxy_reason ? "" : `<div class="empty">Все сайты через этот прокси открываются нормально.</div>`);
-    panel.innerHTML = html;
-    document.getElementById("close").onclick = e => { e.preventDefault(); selected = null; draw(); renderPanel(); };
-    return;
+// ---------- шапка ----------
+function renderKpis() {
+  const s = snap.summary;
+  document.getElementById("kpis").innerHTML = `
+    <div class="kpi ok"><b>${s.ok}/${s.pairs}</b><span>в порядке</span></div>
+    <div class="kpi ${s.problems ? "bad" : "ok"}"><b>${s.problems}</b><span>${plural(s.problems, "проблема", "проблемы", "проблем")}</span></div>
+    <div class="kpi gray"><b>${snap.dots.filter(d => d.proxy_reason).length}</b><span>прокси не отвечают</span></div>
+    <div class="kpi gray"><b>${esc(snap.updated || "—")}</b><span>последний результат</span></div>`;
+}
+function renderAlarms() {
+  const items = [];
+  for (const l of snap.links) for (const p of l.problems) items.push({ ...p, proxy: l.proxy });
+  items.sort((a, b) => (b.state === "bad") - (a.state === "bad"));
+  const btn = document.getElementById("alarmBtn"), list = document.getElementById("alarmList");
+  btn.className = "chip-alarm" + (items.length ? "" : " none");
+  btn.textContent = items.length ? `⚠ ${items.length} ${plural(items.length, "тревога", "тревоги", "тревог")}` : "Тревог нет";
+  const dots = new Map(snap.dots.map(d => [d.id, d]));
+  list.innerHTML = items.map((a, i) => `<div class="dd-item" data-proxy="${esc(a.proxy)}">
+    <div><span class="pill ${a.state}">${esc(a.status_ru)}</span> <b>${esc(a.site)}</b> · ${esc(dots.get(a.proxy)?.city || a.proxy)}</div>
+    <div style="color:var(--muted);font-size:12px">${esc(a.mirror)} · ${esc(a.reason)}</div></div>`).join("") || `<div class="dd-item">Все зеркала открываются со всех гео.</div>`;
+  list.querySelectorAll("[data-proxy]").forEach(el => el.onclick = async () => {
+    list.classList.remove("open");
+    pinned = el.dataset.proxy; renderDots();
+    await zoomToDot(pinned); openPopupFor(pinned, true);
+  });
+}
+document.getElementById("alarmBtn").onclick = ev => { ev.stopPropagation(); document.getElementById("alarmList").classList.toggle("open"); };
+document.addEventListener("click", ev => { if (!ev.target.closest("#alarmList")) document.getElementById("alarmList").classList.remove("open"); });
+
+// ---------- граф связей ----------
+function pillSvg(g, x, y, text, state, anchor) {
+  const p = g.append("g").attr("class", "gpill " + state);
+  const t = p.append("text").attr("y", y + 4).text(text);
+  const w = t.node().getComputedTextLength() + 16;
+  const x0 = anchor === "end" ? x - w : x;
+  t.attr("x", x0 + 8);
+  p.insert("rect", "text").attr("x", x0).attr("y", y - 9).attr("width", w).attr("height", 18).attr("rx", 9);
+}
+function renderGraph() {
+  const g = d3.select("#graph");
+  const box = g.node().parentNode.getBoundingClientRect();
+  const GW = Math.max(box.width, 560);
+  const narrow = GW < 760;
+  const countries = new Map(snap.countries.map(c => [c.code, c.name]));
+  const proxies = snap.dots.slice().sort((a, b) => a.country.localeCompare(b.country) || a.city.localeCompare(b.city));
+  // левый столбец: прокси по странам; правый: бренды
+  const rows = []; let y = 10, last = null;
+  for (const p of proxies) {
+    if (p.country !== last) { y += last ? 14 : 4; rows.push({ head: countries.get(p.country) || p.country, y }); y += 18; last = p.country; }
+    rows.push({ p, y }); y += 26;
   }
-  const all = [];
-  for (const d of data.dots) for (const a of d.problems) all.push([a, d]);
-  all.sort((x, y) => (y[0].state === "bad") - (x[0].state === "bad"));
-  const dead = data.dots.filter(d => d.state === "proxy");
-  let html = `<h2><span>Тревоги</span><span class="muted">${all.length}</span></h2>`;
-  html += all.length ? all.map(([a, d]) => alarmHtml(a, d)).join("") : `<div class="empty">Проблем нет: все зеркала открываются со всех гео.</div>`;
-  if (dead.length) {
-    html += `<h2 style="margin-top:14px"><span>Прокси не отвечают</span><span class="muted">${dead.length}</span></h2>`;
-    html += dead.map(d => `<div class="alarm"><b>${esc(d.city)}</b> <span class="muted">${esc(d.id)}</span><div class="where">${esc(d.proxy_reason)}</div></div>`).join("");
+  const GH = y + 10;
+  const sites = snap.sites;
+  const sy = d3.scalePoint().domain(sites.map(s => s.id)).range([40, GH - 40]).padding(0.5);
+  const xL = narrow ? 150 : 300, xR = GW - (narrow ? 130 : 300);
+  g.attr("viewBox", `0 0 ${GW} ${GH}`).attr("height", GH);
+  g.selectAll("*").remove();
+  const pY = new Map(rows.filter(r => r.p).map(r => [r.p.id, r.y]));
+  const gl = g.append("g");
+  for (const l of snap.links) {
+    const y1 = pY.get(l.proxy), y2 = sy(l.site);
+    if (y1 == null || y2 == null) continue;
+    const mx = (xL + xR) / 2;
+    gl.append("path").datum(l).attr("class", "glink " + l.state).attr("data-p", l.proxy).attr("data-s", l.site)
+      .attr("d", `M${xL},${y1} C${mx},${y1} ${mx},${y2} ${xR},${y2}`)
+      .on("click", (ev, d) => openLinkPop(ev, d));
   }
-  panel.innerHTML = html;
+  // узлы-прокси
+  for (const r of rows) {
+    if (r.head) { g.append("g").attr("class", "gnode").append("text").attr("class", "chead").attr("x", xL - 14).attr("y", r.y + 4).attr("text-anchor", "end").text(r.head); continue; }
+    const p = r.p;
+    const n = g.append("g").attr("class", "gnode").attr("data-p", p.id);
+    n.append("circle").attr("cx", xL).attr("cy", r.y).attr("r", 6).attr("fill", `var(--${p.state === "proxy" ? "proxy" : p.state})`);
+    const dup = proxies.filter(x => x.city === p.city).length > 1;
+    const t = n.append("text").attr("x", xL - 14).attr("y", r.y + 4).attr("text-anchor", "end");
+    t.append("tspan").text(p.city || p.id);
+    if (dup) t.append("tspan").attr("class", "cnt").attr("dx", 6).text(p.id);
+    if (!narrow) pillSvg(n, xL - 14 - t.node().getComputedTextLength() - 10, r.y, p.proxy_reason ? "не отвечает" : p.state === "ok" ? "работает" : RU[p.state], p.state, "end");
+    n.on("mouseenter", () => focusGraph(p.id, null)).on("mouseleave", () => focusGraph())
+      .on("click", async () => { pinned = p.id; renderDots(); stage.scrollIntoView({ behavior: "smooth" }); await zoomToDot(p.id); openPopupFor(p.id, true); });
+  }
+  // узлы-бренды
+  for (const s of sites) {
+    const yy = sy(s.id);
+    const n = g.append("g").attr("class", "gnode").attr("data-s", s.id);
+    n.append("circle").attr("cx", xR).attr("cy", yy).attr("r", 9).attr("fill", `var(--${s.state === "proxy" ? "proxy" : s.state})`);
+    const t1 = n.append("text").attr("x", xR + 16).attr("y", yy - 3).text(s.label).style("font-weight", 700);
+    const t2 = n.append("text").attr("class", "cnt").attr("x", xR + 16).attr("y", yy + 13).text(`${s.mirrors} ${plural(s.mirrors, "зеркало", "зеркала", "зеркал")} · ${s.ok}/${s.total} ок`);
+    if (!narrow) pillSvg(n, xR + 16 + Math.max(t1.node().getComputedTextLength(), t2.node().getComputedTextLength()) + 12, yy, s.state === "ok" ? "работает" : RU[s.state], s.state, "start");
+    n.on("mouseenter", () => focusGraph(null, s.id)).on("mouseleave", () => focusGraph());
+  }
+}
+function focusGraph(pid, sid) {
+  const g = document.getElementById("graph");
+  if (!pid && !sid) { g.classList.remove("focus"); g.querySelectorAll(".on").forEach(e => e.classList.remove("on")); return; }
+  g.classList.add("focus");
+  g.querySelectorAll(".glink").forEach(e => {
+    const on = (pid && e.dataset.p === pid) || (sid && e.dataset.s === sid);
+    e.classList.toggle("on", on);
+    if (on) {
+      g.querySelector(`.gnode[data-p="${CSS.escape(e.dataset.p)}"]`)?.classList.add("on");
+      g.querySelector(`.gnode[data-s="${CSS.escape(e.dataset.s)}"]`)?.classList.add("on");
+    }
+  });
+  g.querySelectorAll(".gnode:not([data-p]):not([data-s])").forEach(e => e.classList.add("on"));
+}
+function openLinkPop(ev, l) {
+  const pop = document.getElementById("gpop");
+  const d = snap.dots.find(x => x.id === l.proxy), s = snap.sites.find(x => x.id === l.site);
+  let h = `<div class="pop-head"><span class="sdot ${l.state}"></span><b>${esc(s?.label)} · ${esc(d?.city)}</b><button class="x" onclick="this.closest('.popup').classList.remove('show')">✕</button></div>
+    <div class="pop-sub">прокси ${esc(l.proxy)} · ${l.state === "proxy" ? "прокси не отвечает" : `работает ${l.ok} из ${l.total}`}</div>`;
+  h += l.problems.map(probHtml).join("") || `<div class="pop-sub">Все зеркала открываются.</div>`;
+  pop.innerHTML = h; pop.classList.add("show");
+  const r = pop.parentNode.getBoundingClientRect();
+  let x = ev.clientX - r.left + 12, y = ev.clientY - r.top - 20;
+  if (x + 340 > r.width) x = r.width - 350;
+  pop.style.left = Math.max(0, x) + "px"; pop.style.top = Math.max(0, y) + "px";
 }
 
-async function refresh() {
-  try {
-    data = await (await fetch("/api/map", { cache: "no-store" })).json();
-    renderSummary(); draw(); renderPanel();
-  } catch (e) { console.error(e); }
+// ---------- машина времени ----------
+function renderHeat() {
+  const heat = document.getElementById("heat");
+  heat.innerHTML = frames.map((f, i) => `<i class="${f.heat || "ok"}" data-i="${i}" title="${esc(f.label)}"></i>`).join("");
+  heat.onclick = ev => { const i = ev.target.dataset.i; if (i != null) { stop(); show(+i); } };
+  const days = document.getElementById("days");
+  const seen = []; frames.forEach((f, i) => { const d = f.day || (f.at || "").slice(0, 10); if (!seen.length || seen[seen.length - 1].d !== d) seen.push({ d, i, label: (f.label || "").split(" ").slice(0, 2).join(" ") }); });
+  days.innerHTML = seen.map((s, k) => { const next = seen[k + 1] ? seen[k + 1].i : frames.length; return `<span style="flex:${next - s.i}">${esc(s.label)}</span>`; }).join("");
 }
+function renderHeatCursor() {
+  document.querySelectorAll("#heat i.cur").forEach(e => e.classList.remove("cur"));
+  document.querySelector(`#heat i[data-i="${idx}"]`)?.classList.add("cur");
+}
+function step(n) { stop(); show(idx + n); }
+function stepDay(dir) {
+  stop();
+  const cur = frames[idx]; const curDay = cur.day || (cur.at || "").slice(0, 10);
+  let j = idx;
+  if (dir < 0) { while (j > 0 && (frames[j].day || "") === curDay) j--; const d = frames[j].day; while (j > 0 && frames[j - 1].day === d) j--; }
+  else { while (j < frames.length - 1 && (frames[j].day || "") === curDay) j++; }
+  show(j);
+}
+function stop() { if (playing) { clearInterval(playing); playing = null; document.getElementById("play").textContent = "▶︎ Играть"; } }
+document.getElementById("pHour").onclick = () => step(-1);
+document.getElementById("nHour").onclick = () => step(1);
+document.getElementById("pDay").onclick = () => stepDay(-1);
+document.getElementById("nDay").onclick = () => stepDay(1);
+document.getElementById("toNow").onclick = () => { stop(); if (mode !== "live") initLive(); else show(frames.length - 1); };
+document.getElementById("play").onclick = () => {
+  if (playing) return stop();
+  if (idx >= frames.length - 1) idx = Math.max(0, frames.length - 25);
+  document.getElementById("play").textContent = "❚❚ Пауза";
+  playing = setInterval(() => { if (idx >= frames.length - 1) return stop(); show(idx + 1); }, 700);
+};
+document.addEventListener("keydown", ev => {
+  if (ev.target.closest("input, textarea")) return;
+  if (ev.key === "ArrowLeft") { ev.preventDefault(); ev.shiftKey ? stepDay(-1) : step(-1); }
+  if (ev.key === "ArrowRight") { ev.preventDefault(); ev.shiftKey ? stepDay(1) : step(1); }
+  if (ev.key === "Escape") closePopup();
+});
+
+// загрузка ежедневных отчётов
+document.getElementById("files").onchange = async ev => {
+  const out = [];
+  let n = 0;
+  for (const f of ev.target.files) {
+    try {
+      const rep = JSON.parse(await f.text());
+      if (rep.format !== "site-checker-daily") continue;
+      n++;
+      for (const fr of rep.frames) out.push({ at: fr.at, label: fr.label, day: rep.date, snapshot: fr, heat: fr.summary.problems ? (fr.dots.some(d => d.state === "bad") ? "bad" : "warn") : fr.summary.proxy ? "proxy" : "ok" });
+    } catch (e) { console.error(f.name, e); }
+  }
+  ev.target.value = "";
+  if (!out.length) { alert("В файлах нет отчётов Site Checker"); return; }
+  stop();
+  out.sort((a, b) => a.at.localeCompare(b.at));
+  frames = out; mode = "reports";
+  const days = [...new Set(out.map(f => f.day))];
+  document.getElementById("repText").textContent = `Загружено отчётов: ${n} (${days[0]} — ${days[days.length - 1]}). Листайте стрелками.`;
+  document.getElementById("repRibbon").style.display = "flex";
+  renderHeat(); await show(0);
+};
+document.getElementById("backLive").onclick = () => { stop(); initLive(); };
+
+// ---------- старт ----------
+document.getElementById("zin").onclick = () => svg.transition().call(zoom.scaleBy, 1.6);
+document.getElementById("zout").onclick = () => svg.transition().call(zoom.scaleBy, 1 / 1.6);
+document.getElementById("zreset").onclick = () => svg.transition().duration(600).call(zoom.transform, d3.zoomIdentity);
+let resizeT;
+window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { setupMap(); show(idx); }, 200); });
 
 (async () => {
   world = await (await fetch("/static/vendor/countries-50m.json")).json();
-  await refresh();
-  setInterval(refresh, 60000);
+  snap = await (await fetch("/api/map", { cache: "no-store" })).json();
+  setupMap();
+  await initLive();
+  setInterval(async () => {
+    if (mode !== "live" || idx !== frames.length - 1 || playing) return;
+    const keepPinned = pinned;
+    const tl = await (await fetch("/api/timeline?days=7", { cache: "no-store" })).json();
+    frames = tl.frames.concat([{ at: null, label: "Сейчас", day: frames[frames.length - 1].day, heat: "now" }]);
+    renderHeat(); pinned = keepPinned; await show(frames.length - 1);
+  }, LIVE_REFRESH_MS);
 })();
 </script>
-{% endblock %}
+</body>
+</html>

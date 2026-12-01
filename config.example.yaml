@@ -14,7 +14,7 @@ schedule:
 
 # Какие страны подсветить на карте (если не указать, берутся страны из списка прокси).
 map:
-  highlight: [IN, AR, CL, MX, CO]
+  highlight: [IN, AR, CL, MX, CO, BR]
 
 defaults:
   timeout_s: 30                  # сколько ждать загрузки страницы

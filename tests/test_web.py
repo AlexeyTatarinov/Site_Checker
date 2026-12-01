@@ -36,6 +36,12 @@ def test_dashboard_renders(tmp_path, monkeypatch):
     m = c.get("/api/map").json()
     assert m["summary"]["pairs"] == 2 and m["summary"]["problems"] == 1
     assert m["dots"][0]["state"] == "bad" and m["countries"][0]["name"] == "Индия"
+    assert m["links"][0]["state"] == "bad" and m["sites"][0]["state"] == "bad"
+    past = c.get("/api/map", params={"at": "2026-12-01T09:00:00Z"}).json()
+    assert past["summary"]["nodata"] == 2  # до первой проверки данных нет
+    assert c.get("/api/timeline").status_code == 200
+    rep = c.get("/api/report/2026-12-01.json").json()
+    assert rep["format"] == "site-checker-daily" and rep["frames"]
     html = c.get("/table").text
     assert "Основные зеркала" in html and "Запасные зеркала" in html
     assert "Проблемы с сайтами (1)" in html and "access denied" in html

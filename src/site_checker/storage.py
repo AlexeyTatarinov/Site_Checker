@@ -76,14 +76,14 @@ class Storage:
             conn.close()
 
     # --- запись ---
-    def start_run(self, trigger: str, total: int) -> int:
+    def start_run(self, trigger: str, total: int, started_at: str | None = None) -> int:
         with self._lock, self._conn() as c:
-            cur = c.execute("INSERT INTO runs(started_at, trigger, total) VALUES (?,?,?)", (_now(), trigger, total))
+            cur = c.execute("INSERT INTO runs(started_at, trigger, total) VALUES (?,?,?)", (started_at or _now(), trigger, total))
             return int(cur.lastrowid)
 
-    def finish_run(self, run_id: int, error: str | None = None) -> None:
+    def finish_run(self, run_id: int, error: str | None = None, finished_at: str | None = None) -> None:
         with self._lock, self._conn() as c:
-            c.execute("UPDATE runs SET finished_at=?, error=? WHERE id=?", (_now(), error, run_id))
+            c.execute("UPDATE runs SET finished_at=?, error=? WHERE id=?", (finished_at or _now(), error, run_id))
 
     def add_result(self, run_id: int, r: CheckResult, kind: str = "full") -> int:
         shot = r.browser.screenshot
@@ -118,19 +118,63 @@ class Storage:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (n,))]
 
-    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick")) -> list[dict]:
-        """Последний результат заданных видов для каждой комбинации сайт × зеркало × страница × прокси."""
+    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick"), at: str | None = None) -> list[dict]:
+        """Последний результат заданных видов для каждой комбинации сайт × зеркало × страница × прокси.
+
+        at: ISO-время в UTC; тогда берётся состояние на этот момент (для машины времени).
+        """
         marks = ",".join("?" * len(kinds))
+        cond, args = "", list(kinds)
+        if at:
+            cond = " AND ts <= ?"
+            args.append(at)
         with self._conn() as c:
             rows = c.execute(
                 f"""SELECT r.* FROM results r
-                   JOIN (SELECT MAX(id) AS id FROM results WHERE kind IN ({marks})
+                   JOIN (SELECT MAX(id) AS id FROM results WHERE kind IN ({marks}){cond}
                          GROUP BY site_id, mirror, page, proxy_id) m ON m.id = r.id""",
-                kinds,
+                args,
             )
             return [dict(r) for r in rows]
 
-    def effective_latest(self) -> dict[tuple, dict]:
+    def problem_rows(self, since: str) -> list[dict]:
+        """Все не-«Доступен» результаты начиная с since (для полосы истории)."""
+        with self._conn() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT ts, status, reasons FROM results WHERE ts >= ? AND status != 'Accessible' ORDER BY ts", (since,))]
+
+    def time_range(self) -> tuple[str | None, str | None]:
+        with self._conn() as c:
+            row = c.execute("SELECT MIN(ts) AS a, MAX(ts) AS b FROM results").fetchone()
+            return row["a"], row["b"]
+
+    def add_many(self, run_id: int, items: list[tuple[CheckResult, str]]) -> None:
+        """Пакетная запись (для демо и импорта)."""
+        rows = []
+        for r, kind in items:
+            shot = r.browser.screenshot
+            if shot:
+                try:
+                    shot = str(Path(shot).resolve().relative_to(self.data_dir.resolve()))
+                except ValueError:
+                    pass
+            rows.append((
+                run_id, r.timestamp, r.site_id, r.mirror, r.mirror_role, r.page, r.url, r.proxy_id,
+                r.proxy_country, r.proxy_city, r.status.value, "; ".join(r.reasons),
+                r.browser.status_code or r.http.status_code, r.geo.exit_ip,
+                None if r.geo.matches_expected is None else int(r.geo.matches_expected),
+                shot, json.dumps(r.to_dict(), ensure_ascii=False), kind,
+            ))
+        with self._lock, self._conn() as c:
+            c.executemany(
+                """INSERT INTO results(run_id, ts, site_id, mirror, mirror_role, page, url, proxy_id,
+                   proxy_country, proxy_city, status, reasons, http_status, exit_ip, geo_ok, screenshot, details, kind)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                rows,
+            )
+            c.execute("UPDATE runs SET done = done + ? WHERE id=?", (len(rows), run_id))
+
+    def effective_latest(self, at: str | None = None) -> dict[tuple, dict]:
         """Текущее состояние каждой пары для карты и таблицы.
 
         Основа: последняя браузерная проверка (в ней скриншот и полная картина).
@@ -138,8 +182,8 @@ class Storage:
         Если быстрая всё ещё видит проблему, а браузерная после неё сказала «Доступен», верим браузерной.
         """
         key = lambda r: (r["site_id"], r["mirror"], r["page"], r["proxy_id"])  # noqa: E731
-        full = {key(r): r for r in self.latest_results(("full", "alarm"))}
-        quick = {key(r): r for r in self.latest_results(("quick",))}
+        full = {key(r): r for r in self.latest_results(("full", "alarm"), at)}
+        quick = {key(r): r for r in self.latest_results(("quick",), at)}
         out = dict(full)
         for k, q in quick.items():
             f = full.get(k)

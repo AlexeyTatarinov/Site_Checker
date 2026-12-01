@@ -164,3 +164,36 @@ class Scheduler(threading.Thread):
                         break
                 except Exception:  # noqa: BLE001
                     pass
+
+
+class ReportWriter(threading.Thread):
+    """Раз в сутки сохраняет отчёт за вчера в data/reports/ГГГГ-ММ-ДД.json."""
+
+    def __init__(self, manager: RunManager):
+        super().__init__(daemon=True)
+        self.manager = manager
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        import json
+
+        from .report import daily_report
+
+        while not self._stop.is_set():
+            try:
+                cfg = self.manager.config()
+                tz = ZoneInfo(cfg.schedule.timezone)
+                yesterday = datetime.now(tz).date() - timedelta(days=1)
+                out = self.manager.storage.data_dir / "reports" / f"{yesterday.isoformat()}.json"
+                if not out.exists():
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    fmt = lambda ts: datetime.fromisoformat(ts).astimezone(tz).strftime("%d.%m %H:%M") if ts else ""  # noqa: E731
+                    rep = daily_report(cfg, self.manager.storage, yesterday, fmt)
+                    out.write_text(json.dumps(rep, ensure_ascii=False), encoding="utf-8")
+                    log.info("сохранён отчёт %s", out)
+            except Exception:  # noqa: BLE001
+                log.exception("не удалось сохранить ежедневный отчёт")
+            self._stop.wait(600)

@@ -7,7 +7,7 @@ import os
 import secrets
 from collections import Counter
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -17,11 +17,11 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .report import to_csv
+from .report import daily_report, frame_label, hour_frames, to_csv
 from .classify import is_proxy_issue
 from .geo import country_info
 from .mapdata import build_map
-from .scheduler import QuickScheduler, RunManager, Scheduler
+from .scheduler import QuickScheduler, ReportWriter, RunManager, Scheduler
 from .storage import Storage
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -63,6 +63,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     manager = RunManager(config_path, storage)
     scheduler = Scheduler(manager)
     quick_scheduler = QuickScheduler(manager)
+    report_writer = ReportWriter(manager)
     auth = _auth_dependency()
 
     @asynccontextmanager
@@ -70,7 +71,9 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         if enable_scheduler and not manager.config().demo:
             scheduler.start()
             quick_scheduler.start()
+            report_writer.start()
         yield
+        report_writer.stop()
         scheduler.stop()
         quick_scheduler.stop()
 
@@ -103,10 +106,69 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         return TEMPLATES.TemplateResponse(request, "map.html", common(cfg, tz))
 
     @app.get("/api/map")
-    def api_map():
+    def api_map(at: str | None = None):
+        """Снимок дашборда: сейчас или на момент at (ISO, UTC) для машины времени."""
         cfg = manager.config()
         tz = ZoneInfo(cfg.schedule.timezone)
-        return build_map(cfg, storage, lambda ts: fmt_time(ts, tz))
+        if at:
+            at = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat(timespec="seconds")
+        snap = build_map(cfg, storage, lambda ts: fmt_time(ts, tz), at=at)
+        snap["label"] = frame_label(datetime.fromisoformat(at), tz) if at else "сейчас"
+        return snap
+
+    @app.get("/api/timeline")
+    def api_timeline(days: int = 7):
+        """Почасовая шкала для машины времени: последние N дней до текущего часа."""
+        cfg = manager.config()
+        tz = ZoneInfo(cfg.schedule.timezone)
+        first, _ = storage.time_range()
+        now = datetime.now(timezone.utc)
+        today = now.astimezone(tz).date()
+        frames = []
+        for d in range(days - 1, -1, -1):
+            day = today - timedelta(days=d)
+            for end in hour_frames(day, tz):
+                if first and end < datetime.fromisoformat(first):
+                    continue
+                frames.append({"at": end.astimezone(timezone.utc).isoformat(timespec="seconds"), "label": frame_label(end, tz),
+                               "day": day.isoformat()})
+        # Полоса «тепла»: для каждого часа худшее, что случалось в этом часе.
+        if frames:
+            lo = (datetime.fromisoformat(frames[0]["at"]) - timedelta(hours=1)).isoformat(timespec="seconds")
+            bad_rows = storage.problem_rows(lo)
+            ends = [datetime.fromisoformat(f["at"]) for f in frames]
+            heat = [set() for _ in frames]
+            import bisect
+
+            for r in bad_rows:
+                t = datetime.fromisoformat(r["ts"])
+                i = bisect.bisect_left(ends, t)
+                if i >= len(frames) or t <= ends[i] - timedelta(hours=1):
+                    continue
+                if is_proxy_issue(r):
+                    heat[i].add("proxy")
+                elif r["status"] == "Inaccessible":
+                    heat[i].add("bad")
+                else:
+                    heat[i].add("warn")
+            for f, h in zip(frames, heat):
+                f["heat"] = "bad" if "bad" in h else "warn" if "warn" in h else "proxy" if "proxy" in h else "ok"
+        return {"timezone": cfg.schedule.timezone, "frames": frames}
+
+    @app.get("/api/report/{day}.json")
+    def api_report(day: str):
+        """Ежедневный отчёт (24 почасовых снимка) для скачивания и последующей загрузки в дашборд."""
+        cfg = manager.config()
+        tz = ZoneInfo(cfg.schedule.timezone)
+        try:
+            d = date.fromisoformat(day)
+        except ValueError:
+            raise HTTPException(400, "дата в формате ГГГГ-ММ-ДД")
+        rep = daily_report(cfg, storage, d, lambda ts: fmt_time(ts, tz))
+        return Response(
+            json.dumps(rep, ensure_ascii=False), media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="site-checker-{day}.json"'},
+        )
 
     @app.get("/table", response_class=HTMLResponse)
     def index(request: Request, country: str | None = None, proxy: str | None = None):

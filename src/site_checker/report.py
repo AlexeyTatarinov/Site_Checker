@@ -39,3 +39,50 @@ def print_table(rows: list[dict]) -> None:
     print(fmt.format(*head))
     for row in data:
         print(fmt.format(*(c[:w] for c, w in zip(row, widths))))
+
+
+WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+
+def hour_frames(day, tz) -> list:
+    """Концы часов выбранного дня (в часовом поясе отчёта), не позже текущего момента."""
+    from datetime import datetime, time, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    start = datetime.combine(day, time(0, 0), tzinfo=tz)
+    out = []
+    for h in range(24):
+        end = start + timedelta(hours=h + 1) - timedelta(seconds=1)
+        if end - timedelta(minutes=59, seconds=59) > now:
+            break
+        out.append(min(end, now))
+    return out
+
+
+def frame_label(dt, tz) -> str:
+    local = dt.astimezone(tz)
+    return f"{WEEKDAYS[local.weekday()]} {local:%d.%m} {local:%H}:00"
+
+
+def daily_report(cfg, storage, day, fmt_time) -> dict:
+    """Ежедневный отчёт: 24 почасовых снимка дашборда. Его можно загрузить в дашборд и пролистать."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from .mapdata import build_map
+
+    tz = ZoneInfo(cfg.schedule.timezone)
+    frames = []
+    for end in hour_frames(day, tz):
+        at = end.astimezone(timezone.utc).isoformat(timespec="seconds")
+        snap = build_map(cfg, storage, fmt_time, at=at)
+        snap["label"] = frame_label(end, tz)
+        frames.append(snap)
+    return {
+        "format": "site-checker-daily",
+        "version": 1,
+        "date": day.isoformat(),
+        "timezone": cfg.schedule.timezone,
+        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "frames": frames,
+    }
