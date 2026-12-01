@@ -1,0 +1,27 @@
+# Запуск на VPS:  docker compose up -d --build
+# С HTTPS на своём домене:  DOMAIN=checker.example.com docker compose --profile https up -d --build
+services:
+  checker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+    ports:
+      - "8000:8000"
+    shm_size: "1gb"        # Chromium падает при маленькой /dev/shm
+
+  caddy:                   # автоматический HTTPS-сертификат для дашборда
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:?укажите DOMAIN} --to checker:8000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+
+volumes:
+  caddy_data:

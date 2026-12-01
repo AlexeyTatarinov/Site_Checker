@@ -1,0 +1,199 @@
+"""Запуск прогонов: по расписанию (несколько раз в день) и вручную с дашборда."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .config import Config, Schedule, load_config
+from .runner import run_all, run_quick
+from .classify import PROXY_ISSUE_PREFIXES
+from .storage import Storage
+
+log = logging.getLogger("site_checker")
+
+
+def next_run_time(now: datetime, schedule: Schedule) -> datetime:
+    """Ближайшее время из расписания строго после now (now с часовым поясом)."""
+    tz = ZoneInfo(schedule.timezone)
+    local = now.astimezone(tz)
+    for day in range(0, 2):
+        d = (local + timedelta(days=day)).date()
+        for t in schedule.times:
+            h, m = map(int, t.split(":"))
+            cand = datetime(d.year, d.month, d.day, h, m, tzinfo=tz)
+            if cand > local:
+                return cand
+    raise ValueError("пустое расписание")
+
+
+class RunManager:
+    """Следит, чтобы одновременно шёл только один прогон. Конфиг перечитывается перед каждым прогоном."""
+
+    def __init__(self, config_path: str | Path, storage: Storage):
+        self.config_path = Path(config_path)
+        self.storage = storage
+        self._lock = threading.Lock()
+        self.running = False          # идёт браузерная проверка (плановая, ручная или по тревоге)
+        self.quick_running = False
+        self.last_error: str | None = None
+
+    def config(self) -> Config:
+        return load_config(self.config_path)
+
+    def start(self, trigger: str) -> bool:
+        if self.config().demo:
+            return False
+        with self._lock:
+            if self.running:
+                return False
+            self.running = True
+        threading.Thread(target=self._run, args=(trigger,), daemon=True).start()
+        return True
+
+    def _run(self, trigger: str) -> None:
+        try:
+            cfg = self.config()
+            run_all(cfg, self.storage, trigger=trigger, log=log.info)
+            self.last_error = None
+        except Exception as e:  # noqa: BLE001
+            self.last_error = f"{type(e).__name__}: {e}"
+            log.exception("прогон упал")
+        finally:
+            self.running = False
+
+    def run_quick_and_alarm(self) -> None:
+        """Быстрая проверка всех пар; где нашлась проблема, сразу браузер со скриншотом (с лимитом частоты)."""
+        cfg = self.config()
+        if cfg.demo or self.quick_running:
+            return
+        self.quick_running = True
+        try:
+            _, bad = run_quick(cfg, self.storage, log=log.info)
+            cooldown = timedelta(minutes=cfg.schedule.alarm_cooldown_min)
+            now = datetime.now().astimezone()
+            alarm_jobs = []
+            for job, r in bad:
+                if any(x.startswith(PROXY_ISSUE_PREFIXES) for x in r.reasons):
+                    continue  # прокси не работает: браузер через него тоже ничего не покажет
+                last = self.storage.last_browser_check_ts(*job.key)
+                if last and now - datetime.fromisoformat(last) < cooldown:
+                    continue
+                alarm_jobs.append(job)
+            if not alarm_jobs:
+                return
+            with self._lock:
+                if self.running:
+                    log.info("тревога: идёт полная проверка, она покроет и эти пары")
+                    return
+                self.running = True
+            try:
+                log.warning("тревога: %d пар, запускаю проверку в браузере", len(alarm_jobs))
+                run_all(cfg, self.storage, trigger="alarm", log=log.info, jobs=alarm_jobs, kind="alarm")
+            finally:
+                self.running = False
+        except Exception:  # noqa: BLE001
+            log.exception("быстрая проверка упала")
+        finally:
+            self.quick_running = False
+
+
+class QuickScheduler(threading.Thread):
+    """Быстрая проверка каждые quick_interval_min минут."""
+
+    def __init__(self, manager: RunManager):
+        super().__init__(daemon=True)
+        self.manager = manager
+        self._stop = threading.Event()
+        self.next_at: datetime | None = None
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        self._stop.wait(30)  # дать серверу спокойно стартовать
+        while not self._stop.is_set():
+            try:
+                interval = self.manager.config().schedule.quick_interval_min
+            except Exception:  # noqa: BLE001
+                interval = 0
+            if interval <= 0:
+                self.next_at = None
+                self._stop.wait(60)
+                continue
+            self.manager.run_quick_and_alarm()
+            self.next_at = datetime.now().astimezone() + timedelta(minutes=interval)
+            self._stop.wait(interval * 60)
+
+
+class Scheduler(threading.Thread):
+    def __init__(self, manager: RunManager):
+        super().__init__(daemon=True)
+        self.manager = manager
+        self._stop = threading.Event()
+        self.next_at: datetime | None = None
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                schedule = self.manager.config().schedule
+                self.next_at = next_run_time(datetime.now().astimezone(), schedule)
+            except Exception:  # noqa: BLE001
+                log.exception("не удалось прочитать расписание, повтор через минуту")
+                self._stop.wait(60)
+                continue
+            log.info("следующий прогон: %s", self.next_at.isoformat())
+            # Спим короткими шагами, чтобы подхватывать изменения расписания в конфиге.
+            while not self._stop.is_set():
+                left = (self.next_at - datetime.now().astimezone()).total_seconds()
+                if left <= 0:
+                    if not self.manager.start("schedule"):
+                        log.warning("прошлый прогон ещё идёт, пропускаю этот запуск")
+                    break
+                self._stop.wait(min(left, 60))
+                if datetime.now().astimezone() >= self.next_at:
+                    continue  # время пришло: запуск на следующем шаге цикла
+                try:
+                    if next_run_time(datetime.now().astimezone(), self.manager.config().schedule) != self.next_at:
+                        break
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+class ReportWriter(threading.Thread):
+    """Раз в сутки сохраняет отчёт за вчера в data/reports/ГГГГ-ММ-ДД.json."""
+
+    def __init__(self, manager: RunManager):
+        super().__init__(daemon=True)
+        self.manager = manager
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        import json
+
+        from .report import daily_report
+
+        while not self._stop.is_set():
+            try:
+                cfg = self.manager.config()
+                tz = ZoneInfo(cfg.schedule.timezone)
+                yesterday = datetime.now(tz).date() - timedelta(days=1)
+                out = self.manager.storage.data_dir / "reports" / f"{yesterday.isoformat()}.json"
+                if not out.exists():
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    fmt = lambda ts: datetime.fromisoformat(ts).astimezone(tz).strftime("%d.%m %H:%M") if ts else ""  # noqa: E731
+                    rep = daily_report(cfg, self.manager.storage, yesterday, fmt)
+                    out.write_text(json.dumps(rep, ensure_ascii=False), encoding="utf-8")
+                    log.info("сохранён отчёт %s", out)
+            except Exception:  # noqa: BLE001
+                log.exception("не удалось сохранить ежедневный отчёт")
+            self._stop.wait(600)

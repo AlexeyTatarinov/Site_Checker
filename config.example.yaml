@@ -1,0 +1,99 @@
+# Пример конфигурации. Скопируйте в config.yaml и правьте под себя.
+# Логины и пароли прокси сюда не пишите: они в .env, а здесь ссылка ${ИМЯ}.
+# Конфиг перечитывается перед каждым прогоном, перезапускать сервер после правок не нужно.
+
+schedule:
+  timezone: Europe/Moscow        # в этом поясе указаны времена ниже
+  # Полная проверка в браузере со скриншотами (дорогая по трафику: 2–5 МБ на страницу).
+  times: ["09:00", "15:00", "21:00"]
+  # Быстрая проверка: только HTML (50–200 КБ), без браузера. 0 = выключить.
+  quick_interval_min: 10
+  # Если быстрая проверка нашла проблему, сразу запускается браузер со скриншотом для этой пары
+  # «зеркало + прокси», но не чаще раза в столько минут.
+  alarm_cooldown_min: 60
+
+# Какие страны подсветить на карте (если не указать, берутся страны из списка прокси).
+map:
+  highlight: [IN, AR, CL, MX, CO, BR]
+
+defaults:
+  timeout_s: 30                  # сколько ждать загрузки страницы
+  retries: 1                     # перепроверить, если результат не «Доступен»
+  concurrency: 3                 # сколько браузеров параллельно
+  geo_url: https://ipinfo.io/json   # где проверять выходной IP прокси
+  quick_max_kb: 200              # быстрая проверка читает не больше стольких КБ HTML
+  # Тексты, которые почти всегда означают блокировку или заглушку (без учёта регистра).
+  block_text:
+    - "access denied"
+    - "not available in your region"
+    - "not available in your country"
+    - "service unavailable"
+    - "403 forbidden"
+    - "this site can't be reached"
+    - "domain is for sale"
+    - "this domain has expired"
+  captcha_text:
+    - "verify you are human"
+    - "are you a robot"
+    - "checking your browser"
+    - "captcha"
+
+# Прокси. Формат: host:port:user:pass (как выдаёт провайдер),
+# или host:port, или http://user:pass@host:port. Пусто = без прокси.
+proxies:
+  - id: mumbai-1
+    country: IN                  # двухбуквенный код страны (для сверки геолокации)
+    city: Mumbai
+    proxy: ${PROXY_MUMBAI_1}
+
+  - id: delhi-1
+    country: IN
+    city: Delhi
+    proxy: ${PROXY_DELHI_1}
+
+  - id: bangalore-1
+    country: IN
+    city: Bangalore
+    proxy: ${PROXY_BANGALORE_1}
+    # lat: 12.97                 # координаты точки на карте, если города нет во встроенном справочнике
+    # lon: 77.59
+
+  # Без прокси, с того компьютера, где запущена программа. Удобно для отладки правил.
+  - id: direct
+    city: напрямую
+    proxy: ""
+
+sites:
+  - id: brand-a
+    name: Brand A
+    mirrors:
+      main:                      # основные зеркала
+        - https://brand-a-1.example
+        - https://brand-a-2.example
+        - https://brand-a-3.example
+      backup:                    # запасные зеркала
+        - https://brand-a-4.example
+        - https://brand-a-5.example
+        - https://brand-a-6.example
+    # Какие страницы открывать на каждом зеркале и как понять, что она «правильная».
+    # Правила общие для всех зеркал сайта.
+    pages:
+      - path: /
+        name: Главная
+        expect_title_contains: "Brand A"     # кусок заголовка вкладки
+        expect_text: ["Login"]               # текст, который должен быть виден
+        expect_selectors: ["header img"]     # CSS-селекторы, которые должны быть видны
+        block_text: []                       # свои признаки блокировки для этого сайта
+        min_text_length: 200                 # меньше текста = пустая заглушка
+    # Через какие прокси проверять этот сайт.
+    proxies: [mumbai-1, delhi-1, bangalore-1]
+
+  - id: example
+    name: Example (тест без прокси)
+    mirrors:
+      main: [https://example.com]
+    pages:
+      - path: /
+        expect_title_contains: "Example Domain"
+        expect_selectors: ["h1"]
+    proxies: [direct]

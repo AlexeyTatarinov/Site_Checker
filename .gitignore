@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.env
+config.yaml
+data/
+.pytest_cache/
+demo/

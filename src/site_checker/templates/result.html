@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ r.url }} · Site Checker{% endblock %}
+{% block body %}
+<header>
+  <div>
+    <h1><span class="badge {{ css[r.status] }}">{{ ru[r.status] }}</span> {{ r.url }}</h1>
+    <div class="muted">{{ r.site_id }} · {{ "основное" if r.mirror_role == "main" else "запасное" }} зеркало · {{ r.proxy_country }} / {{ r.proxy_city }} ({{ r.proxy_id }}) · {{ t(r.ts) }}</div>
+  </div>
+  <div style="display:flex;gap:12px"><a href="/">← карта</a><a href="/table">все зеркала</a></div>
+</header>
+
+{% if r.kind == "quick" %}<div class="card muted">Это быстрая проверка: только HTML страницы, без браузера и скриншота. Скриншот появится после проверки в браузере (она запускается автоматически по тревоге).</div>{% endif %}
+<div class="card">
+  <h2>Почему такой итог</h2>
+  <div class="reason">{{ r.reasons or "—" }}</div>
+</div>
+
+<div class="card">
+  <h2>Детали</h2>
+  <dl>
+    <dt>Выходной IP прокси</dt><dd>{{ d.geo.exit_ip or "—" }} → {{ d.geo.country or "?" }} / {{ d.geo.city or "?" }}{% if d.geo.matches_expected == false %} <span class="badge bad">не то гео</span>{% endif %}{% if d.geo.error %} <span class="badge bad">{{ d.geo.error }}</span>{% endif %}</dd>
+    <dt>HTTP</dt><dd>{{ d.http.status_code or d.http.error or "—" }}{% if d.http.response_time_ms %} · {{ d.http.response_time_ms }} мс{% endif %}</dd>
+    <dt>Конечный URL</dt><dd>{{ d.browser.final_url or d.http.final_url or "—" }}</dd>
+    <dt>Заголовок страницы</dt><dd>{{ d.browser.title or "—" }}</dd>
+    <dt>Загрузка в браузере</dt><dd>{% if d.browser.loaded %}да, {{ d.browser.load_time_ms }} мс{% else %}нет: {{ d.browser.error }}{% endif %}</dd>
+    <dt>Не найден текст</dt><dd>{{ d.browser.missing_text | join(", ") or "—" }}</dd>
+    <dt>Не найдены элементы</dt><dd>{{ d.browser.missing_selectors | join(", ") or "—" }}</dd>
+    <dt>Признаки блокировки</dt><dd>{{ d.browser.block_hits | join(", ") or "—" }}</dd>
+    <dt>Признаки капчи</dt><dd>{{ d.browser.captcha_hits | join(", ") or "—" }}</dd>
+    <dt>Упавшие ресурсы</dt><dd>{% for x in d.browser.failed_requests %}{{ x }}<br>{% else %}—{% endfor %}</dd>
+    <dt>Ошибки JS</dt><dd>{% for x in d.browser.js_errors %}{{ x }}<br>{% else %}—{% endfor %}</dd>
+    <dt>Попыток</dt><dd>{{ d.attempts }}</dd>
+  </dl>
+</div>
+
+{% if r.screenshot %}
+<div class="card">
+  <h2>Скриншот</h2>
+  <a href="/shot/{{ r.screenshot }}"><img class="shot" src="/shot/{{ r.screenshot }}" alt="скриншот"></a>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>История этого зеркала с этого гео</h2>
+  <table>
+    <tr><th>Когда</th><th>Проверка</th><th>Итог</th><th>HTTP</th><th>Причина</th></tr>
+    {% for h in hist %}
+    <tr>
+      <td>{{ t(h.ts) }}</td>
+      <td class="muted">{{ {"quick": "быстрая", "alarm": "браузер, тревога", "full": "браузер"}.get(h.kind, h.kind) }}</td>
+      <td><a class="badge {{ css[h.status] }}" href="/result/{{ h.id }}">{{ ru[h.status] }}</a></td>
+      <td>{{ h.http_status or "—" }}</td>
+      <td class="reason">{{ h.reasons }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}
