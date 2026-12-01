@@ -1,2 +1,59 @@
 # Site_Checker
-Regional Availability Checker is a cloud-based tool that monitors website accessibility across different countries and regions using geo-targeted proxies. It simulates real user browsing, verifies page content and functionality, captures screenshots, and generates detailed reports to identify regional access restrictions and issues.
+
+Regional Availability Checker: проверяет, может ли обычный пользователь из нужной страны/города
+открыть сайт. Ходит на сайты через назначенные прокси, открывает страницу в настоящем Chromium,
+проверяет, что показана **именно нужная страница** (а не заглушка с HTTP 200), сохраняет скриншот
+и пишет отчёт в CSV (открывается в Excel) и JSONL.
+
+Статус сейчас: **этап 1–2 из плана** (см. [docs/PLAN.md](docs/PLAN.md)). Работает из командной
+строки, конфиг в YAML. Веб-интерфейс, база и расписание будут позже.
+
+## Быстрый старт
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]'
+playwright install chromium
+
+cp config.example.yaml config.yaml   # сайты, прокси, назначения
+cp .env.example .env                 # логины/пароли прокси
+site-checker validate                # проверить конфиг
+site-checker run                     # прогнать все проверки
+site-checker run --site example --proxy mumbai-1   # выборочно
+```
+
+Результат: `results/<время>/results.csv`, `results.jsonl` и папка `screenshots/`.
+
+## Как определяется результат
+
+Для каждой пары «URL × прокси»:
+
+1. **Прокси и гео.** Через прокси запрашивается `ipinfo.io`: работает ли прокси и совпадает ли
+   страна/город с ожидаемыми. Если нет, итог `Inconclusive` (сбой прокси не считается блокировкой сайта).
+2. **HTTP.** Код ответа, время, конечный URL после редиректов.
+3. **Браузер.** Chromium через тот же прокси: загрузилась ли страница, заголовок, ожидаемые тексты,
+   ожидаемые элементы (CSS-селекторы), признаки блокировки и CAPTCHA, ошибки JS, упавшие CSS/JS/картинки
+   своего домена.
+4. **Скриншот** сохраняется всегда, в том числе для ошибок.
+
+Итоговые статусы: `Accessible`, `Partially Accessible`, `Inaccessible`, `Captcha / Anti-bot`, `Inconclusive`.
+
+## Правила «правильной страницы»
+
+Задаются для каждого URL в `config.yaml`:
+
+| Поле | Что значит |
+|---|---|
+| `expect_title_contains` | кусок заголовка вкладки |
+| `expect_text` | тексты, которые должны быть видны на странице |
+| `expect_selectors` | CSS-селекторы элементов, которые должны быть видимы (логотип, кнопка входа) |
+| `block_text` | тексты-признаки блокировки именно для этого сайта |
+| `min_text_length` | минимум видимого текста, чтобы отличить пустую заглушку |
+
+`mirrors` у сайта: список зеркал, на каждом проверяются те же пути с теми же правилами.
+
+## Тесты
+
+```bash
+pytest
+```

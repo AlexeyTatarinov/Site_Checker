@@ -1,0 +1,64 @@
+# Пример конфигурации. Скопируйте в config.yaml и правьте под себя.
+# Пароли не пишите сюда напрямую: используйте ${ИМЯ_ПЕРЕМЕННОЙ} из .env.
+
+defaults:
+  timeout_s: 30
+  # Тексты, которые почти всегда означают блокировку или заглушку.
+  # Сравнение без учёта регистра.
+  block_text:
+    - "access denied"
+    - "not available in your region"
+    - "not available in your country"
+    - "service unavailable"
+    - "403 forbidden"
+    - "this site can't be reached"
+  captcha_text:
+    - "verify you are human"
+    - "are you a robot"
+    - "checking your browser"
+    - "captcha"
+
+proxies:
+  - id: mumbai-1
+    country: IN
+    city: Mumbai
+    server: "http://proxy.example.com:10001"   # http://, https:// или socks5://
+    username: ${PROXY_MUMBAI_USER}
+    password: ${PROXY_MUMBAI_PASSWORD}
+
+  - id: delhi-1
+    country: IN
+    city: Delhi
+    server: "http://proxy.example.com:10002"
+    username: ${PROXY_DELHI_USER}
+    password: ${PROXY_DELHI_PASSWORD}
+
+  # Специальный «прокси» без прокси: прямое подключение с сервера.
+  # Удобно для отладки правил проверки.
+  - id: direct
+    country: ""
+    city: "direct"
+    server: ""
+
+sites:
+  - id: example
+    name: Example Domain
+    urls:
+      - url: "https://example.com/"
+        # Признаки «правильной» страницы. Все должны выполниться.
+        expect_title_contains: "Example Domain"
+        expect_text: ["This domain is for use in"]
+        expect_selectors: ["h1"]
+        # Дополнительные признаки блокировки именно для этого сайта.
+        block_text: []
+        # Минимальная длина видимого текста, чтобы отличить пустую заглушку.
+        min_text_length: 50
+    # Зеркала: те же правила, другие адреса.
+    mirrors: []
+
+# Связи «сайт ↔ прокси» (многие ко многим).
+assignments:
+  - site: example
+    proxies: [direct]
+  # - site: example
+  #   proxies: [mumbai-1, delhi-1]
