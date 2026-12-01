@@ -43,8 +43,11 @@ def run_all(
     only_site: str | None = None,
     only_proxy: str | None = None,
     log=print,
+    jobs: list[Job] | None = None,
+    kind: str = "full",
 ) -> tuple[int, list[CheckResult]]:
-    jobs = cfg.jobs(only_site, only_proxy)
+    if jobs is None:
+        jobs = cfg.jobs(only_site, only_proxy)
     run_id = storage.start_run(trigger, len(jobs))
     shots_dir = storage.screens_dir / f"run_{run_id:05d}"
     results: list[CheckResult] = []
@@ -83,7 +86,7 @@ def run_all(
                                 attempt += 1
                                 r = _check_once(job, browser, cfg, geo, shot)
                             r.attempts = attempt
-                            storage.add_result(run_id, r)
+                            storage.add_result(run_id, r, kind)
                             with res_lock:
                                 results.append(r)
                             log(f"[{r.status.value}] {job.site.id} {job.url} via {job.proxy.id}")
@@ -107,3 +110,35 @@ def run_all(
     finally:
         storage.finish_run(run_id, error)
     return run_id, results
+
+
+def run_quick(cfg: Config, storage: Storage, log=print, workers: int = 10) -> tuple[int, list[tuple[Job, CheckResult]]]:
+    """Быстрая проверка всех пар без браузера. Возвращает пары, где что-то не так."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .quick import quick_check
+
+    jobs = cfg.jobs()
+    run_id = storage.start_run("quick", len(jobs))
+    bad: list[tuple[Job, CheckResult]] = []
+    error = None
+    try:
+        geo_cache = {p.id: check_geo(p, cfg.defaults.timeout_s, cfg.defaults.geo_url)
+                     for p in {j.proxy.id: j.proxy for j in jobs}.values()}
+
+        def one(job: Job):
+            r = quick_check(job, cfg, geo_cache[job.proxy.id])
+            storage.add_result(run_id, r, "quick")
+            return job, r
+
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for job, r in ex.map(one, jobs):
+                if r.status != Status.ACCESSIBLE:
+                    bad.append((job, r))
+        log(f"быстрая проверка: {len(jobs)} пар, проблем {len(bad)}")
+    except Exception as e:  # noqa: BLE001
+        error = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        storage.finish_run(run_id, error)
+    return run_id, bad

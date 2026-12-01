@@ -3,19 +3,20 @@
 {% block body %}
 <header>
   <div>
-    <h1>Доступность зеркал по гео</h1>
+    <h1><a href="/" style="color:inherit">← Карта</a> · Все зеркала{% if filter %}: {{ filter }} <a href="/table" class="muted" style="font-size:13px;font-weight:400">сбросить</a>{% endif %}</h1>
     <div class="muted">
-      Расписание: {{ schedule.times | join(", ") }} ({{ schedule.timezone }}) · следующий прогон: {{ next_at }}
+      Полная проверка: {{ schedule.times | join(", ") }} ({{ schedule.timezone }}), следующая {{ next_at }}{% if schedule.quick_interval_min %} · быстрая каждые {{ schedule.quick_interval_min }} мин{% endif %}
     </div>
   </div>
   <div style="display:flex;gap:8px;align-items:center">
     <a href="/export.csv">Скачать CSV</a>
-    <form method="post" action="/run" style="margin:0">
+    {% if not demo %}<form method="post" action="/run" style="margin:0">
       <button {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button>
-    </form>
+    </form>{% endif %}
   </div>
 </header>
 
+{% if demo %}<div class="card" style="background:var(--partial-bg);color:var(--partial)">Демо-режим: данные выдуманы.</div>{% endif %}
 {% if last_error %}<div class="card bad">Последний прогон упал: {{ last_error }}</div>{% endif %}
 
 <div class="card">
@@ -99,7 +100,7 @@
     <tr>
       <td>{{ run.id }}</td><td>{{ t(run.started_at) }}</td>
       <td>{{ t(run.finished_at) if run.finished_at else "идёт…" }}</td>
-      <td>{{ {"schedule": "по расписанию", "manual": "вручную", "cli": "из консоли"}.get(run.trigger, run.trigger) }}</td>
+      <td>{{ {"schedule": "по расписанию", "manual": "вручную", "cli": "из консоли", "quick": "быстрая", "alarm": "по тревоге", "demo": "демо"}.get(run.trigger, run.trigger) }}</td>
       <td>{{ run.done }} / {{ run.total }}{% if run.error %} <span class="badge bad" title="{{ run.error }}">ошибка</span>{% endif %}</td>
       <td><a href="/export.csv?run={{ run.id }}">CSV</a></td>
     </tr>

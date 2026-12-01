@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at TEXT NOT NULL,
     finished_at TEXT,
-    trigger TEXT NOT NULL,            -- schedule | manual | cli
+    trigger TEXT NOT NULL,            -- schedule | manual | cli | quick | alarm
     total INTEGER DEFAULT 0,
     done INTEGER DEFAULT 0,
     error TEXT
@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS results (
     exit_ip TEXT,
     geo_ok INTEGER,
     screenshot TEXT,                  -- путь относительно папки данных
-    details TEXT                      -- полный JSON результата
+    details TEXT,                     -- полный JSON результата
+    kind TEXT NOT NULL DEFAULT 'full' -- full: браузер по расписанию/вручную, alarm: браузер по тревоге, quick: только HTML
 );
 CREATE INDEX IF NOT EXISTS ix_results_key ON results(site_id, mirror, page, proxy_id, id);
 CREATE INDEX IF NOT EXISTS ix_results_run ON results(run_id);
@@ -59,6 +60,10 @@ class Storage:
         self._lock = threading.Lock()
         with self._conn() as c:
             c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
+            if "kind" not in cols:  # база от старой версии
+                c.execute("ALTER TABLE results ADD COLUMN kind TEXT NOT NULL DEFAULT 'full'")
+            c.execute("CREATE INDEX IF NOT EXISTS ix_results_kind ON results(kind, site_id, mirror, page, proxy_id, id)")
 
     @contextmanager
     def _conn(self):
@@ -80,7 +85,7 @@ class Storage:
         with self._lock, self._conn() as c:
             c.execute("UPDATE runs SET finished_at=?, error=? WHERE id=?", (_now(), error, run_id))
 
-    def add_result(self, run_id: int, r: CheckResult) -> None:
+    def add_result(self, run_id: int, r: CheckResult, kind: str = "full") -> int:
         shot = r.browser.screenshot
         if shot:
             try:
@@ -90,17 +95,18 @@ class Storage:
         with self._lock, self._conn() as c:
             c.execute(
                 """INSERT INTO results(run_id, ts, site_id, mirror, mirror_role, page, url, proxy_id,
-                   proxy_country, proxy_city, status, reasons, http_status, exit_ip, geo_ok, screenshot, details)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   proxy_country, proxy_city, status, reasons, http_status, exit_ip, geo_ok, screenshot, details, kind)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     run_id, r.timestamp, r.site_id, r.mirror, r.mirror_role, r.page, r.url, r.proxy_id,
                     r.proxy_country, r.proxy_city, r.status.value, "; ".join(r.reasons),
                     r.browser.status_code or r.http.status_code, r.geo.exit_ip,
                     None if r.geo.matches_expected is None else int(r.geo.matches_expected),
-                    shot, json.dumps(r.to_dict(), ensure_ascii=False),
+                    shot, json.dumps(r.to_dict(), ensure_ascii=False), kind,
                 ),
             )
             c.execute("UPDATE runs SET done = done + 1 WHERE id=?", (run_id,))
+            return int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
 
     def mark_interrupted_runs(self) -> None:
         """После перезапуска сервера незавершённые прогоны помечаем как прерванные."""
@@ -112,14 +118,43 @@ class Storage:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (n,))]
 
-    def latest_results(self) -> list[dict]:
-        """Последний результат для каждой комбинации сайт × зеркало × страница × прокси."""
+    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick")) -> list[dict]:
+        """Последний результат заданных видов для каждой комбинации сайт × зеркало × страница × прокси."""
+        marks = ",".join("?" * len(kinds))
         with self._conn() as c:
             rows = c.execute(
-                """SELECT r.* FROM results r
-                   JOIN (SELECT MAX(id) AS id FROM results GROUP BY site_id, mirror, page, proxy_id) m ON m.id = r.id"""
+                f"""SELECT r.* FROM results r
+                   JOIN (SELECT MAX(id) AS id FROM results WHERE kind IN ({marks})
+                         GROUP BY site_id, mirror, page, proxy_id) m ON m.id = r.id""",
+                kinds,
             )
             return [dict(r) for r in rows]
+
+    def effective_latest(self) -> dict[tuple, dict]:
+        """Текущее состояние каждой пары для карты и таблицы.
+
+        Основа: последняя браузерная проверка (в ней скриншот и полная картина).
+        Если после неё быстрая проверка увидела проблему, показываем быструю: это тревога.
+        Если быстрая всё ещё видит проблему, а браузерная после неё сказала «Доступен», верим браузерной.
+        """
+        key = lambda r: (r["site_id"], r["mirror"], r["page"], r["proxy_id"])  # noqa: E731
+        full = {key(r): r for r in self.latest_results(("full", "alarm"))}
+        quick = {key(r): r for r in self.latest_results(("quick",))}
+        out = dict(full)
+        for k, q in quick.items():
+            f = full.get(k)
+            if f is None or (q["id"] > f["id"] and q["status"] != "Accessible"):
+                out[k] = q
+        return out
+
+    def last_browser_check_ts(self, site_id: str, mirror: str, page: str, proxy_id: str) -> str | None:
+        with self._conn() as c:
+            row = c.execute(
+                """SELECT MAX(ts) AS ts FROM results WHERE kind IN ('full','alarm')
+                   AND site_id=? AND mirror=? AND page=? AND proxy_id=?""",
+                (site_id, mirror, page, proxy_id),
+            ).fetchone()
+            return row["ts"] if row else None
 
     def result(self, rid: int) -> dict | None:
         with self._conn() as c:
@@ -129,7 +164,7 @@ class Storage:
     def history(self, site_id: str, mirror: str, page: str, proxy_id: str, n: int = 30) -> list[dict]:
         with self._conn() as c:
             rows = c.execute(
-                """SELECT id, ts, status, reasons, http_status, screenshot FROM results
+                """SELECT id, ts, status, reasons, http_status, screenshot, kind FROM results
                    WHERE site_id=? AND mirror=? AND page=? AND proxy_id=? ORDER BY id DESC LIMIT ?""",
                 (site_id, mirror, page, proxy_id, n),
             )

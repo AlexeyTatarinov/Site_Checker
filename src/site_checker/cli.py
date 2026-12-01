@@ -29,10 +29,35 @@ def main(argv: list[str] | None = None) -> int:
     srv.add_argument("--host", default=os.environ.get("SITE_CHECKER_HOST", "127.0.0.1"))
     srv.add_argument("--port", type=int, default=int(os.environ.get("SITE_CHECKER_PORT", "8000")))
     srv.add_argument("--no-schedule", action="store_true", help="не запускать проверки по расписанию")
+    dm = sub.add_parser("demo", help="дашборд на выдуманных данных (без прокси)")
+    dm.add_argument("--dir", default="demo", help="куда положить демо-данные")
+    dm.add_argument("--port", type=int, default=8000)
+    sub.add_parser("quick", help="одна быстрая проверка (только HTML) всех пар")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    if args.cmd == "demo":
+        import uvicorn
+
+        from .demo import create_demo
+        from .web import create_app
+
+        cfg_path = create_demo(args.dir)
+        print(f"Демо-данные: {cfg_path.parent}. Дашборд: http://127.0.0.1:{args.port}")
+        uvicorn.run(create_app(cfg_path, cfg_path.parent / "data", enable_scheduler=False),
+                    host="127.0.0.1", port=args.port, log_level="warning")
+        return 0
+
     cfg = load_config(args.config)
+
+    if args.cmd == "quick":
+        from .runner import run_quick
+
+        storage = Storage(args.data)
+        run_id, bad = run_quick(cfg, storage)
+        print_table(storage.run_results(run_id))
+        return 0
 
     if args.cmd == "validate":
         jobs = cfg.jobs()

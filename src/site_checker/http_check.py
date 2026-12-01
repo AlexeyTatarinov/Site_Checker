@@ -73,3 +73,32 @@ def check_http(url: str, proxy: Proxy, timeout_s: float) -> HttpResult:
         return HttpResult(error=f"proxy/connect: {type(e).__name__}: {e}")
     except Exception as e:  # noqa: BLE001
         return HttpResult(error=f"{type(e).__name__}: {e}", response_time_ms=int((time.monotonic() - t0) * 1000))
+
+
+def fetch_html(url: str, proxy: Proxy, timeout_s: float, max_bytes: int = 512_000) -> tuple[HttpResult, str]:
+    """Быстрая проверка: только HTML страницы (без картинок, скриптов, стилей), не больше max_bytes.
+
+    Обычно это 50–300 КБ трафика прокси на одну проверку.
+    """
+    t0 = time.monotonic()
+    try:
+        with _client(proxy, timeout_s) as c, c.stream("GET", url) as r:
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf.extend(chunk)
+                if len(buf) >= max_bytes:
+                    break
+            html = buf.decode(r.encoding or "utf-8", errors="replace")
+            return (
+                HttpResult(
+                    ok=r.status_code < 400,
+                    status_code=r.status_code,
+                    response_time_ms=int((time.monotonic() - t0) * 1000),
+                    final_url=str(r.url),
+                ),
+                html,
+            )
+    except (httpx.ProxyError, httpx.ConnectTimeout) as e:
+        return HttpResult(error=f"proxy/connect: {type(e).__name__}: {e}"), ""
+    except Exception as e:  # noqa: BLE001
+        return HttpResult(error=f"{type(e).__name__}: {e}", response_time_ms=int((time.monotonic() - t0) * 1000)), ""

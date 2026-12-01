@@ -32,7 +32,11 @@ def test_dashboard_renders(tmp_path, monkeypatch):
     st.add_result(run, _result("https://b.com", Status.INACCESSIBLE, ["признаки блокировки: access denied"]))
     st.finish_run(run)
     c = TestClient(app)
-    html = c.get("/").text
+    assert "map" in c.get("/").text
+    m = c.get("/api/map").json()
+    assert m["summary"]["pairs"] == 2 and m["summary"]["problems"] == 1
+    assert m["dots"][0]["state"] == "bad" and m["countries"][0]["name"] == "Индия"
+    html = c.get("/table").text
     assert "Основные зеркала" in html and "Запасные зеркала" in html
     assert "Проблемы с сайтами (1)" in html and "access denied" in html
     assert c.get("/result/1").status_code == 200

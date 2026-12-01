@@ -14,10 +14,14 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .report import to_csv
-from .scheduler import RunManager, Scheduler
+from .classify import is_proxy_issue
+from .geo import country_info
+from .mapdata import build_map
+from .scheduler import QuickScheduler, RunManager, Scheduler
 from .storage import Storage
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -36,14 +40,6 @@ STATUS_RU = {
     "Captcha / Anti-bot": "Капча",
     "Inconclusive": "Не ясно",
 }
-
-
-PROXY_ISSUE_PREFIXES = ("проблема с прокси", "гео не совпало")
-
-
-def _is_proxy_issue(r: dict) -> bool:
-    """Сбой прокси или неверное гео: это не проблема сайта, показываем отдельно."""
-    return r["status"] == "Inconclusive" and (r.get("reasons") or "").startswith(PROXY_ISSUE_PREFIXES)
 
 
 def _auth_dependency():
@@ -66,32 +62,68 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     storage.mark_interrupted_runs()
     manager = RunManager(config_path, storage)
     scheduler = Scheduler(manager)
+    quick_scheduler = QuickScheduler(manager)
     auth = _auth_dependency()
+
     @asynccontextmanager
     async def lifespan(_app):
-        if enable_scheduler:
+        if enable_scheduler and not manager.config().demo:
             scheduler.start()
+            quick_scheduler.start()
         yield
         scheduler.stop()
+        quick_scheduler.stop()
 
     app = FastAPI(title="Site Checker", dependencies=[Depends(auth)], lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
     def fmt_time(ts: str | None, tz: ZoneInfo) -> str:
         if not ts:
             return ""
         return datetime.fromisoformat(ts).astimezone(tz).strftime("%d.%m %H:%M")
 
+    def common(cfg, tz) -> dict:
+        return {
+            "running": manager.running,
+            "quick_running": manager.quick_running,
+            "last_error": manager.last_error,
+            "next_at": scheduler.next_at.astimezone(tz).strftime("%d.%m %H:%M") if scheduler.next_at else "—",
+            "next_quick": quick_scheduler.next_at.astimezone(tz).strftime("%H:%M") if quick_scheduler.next_at else None,
+            "schedule": cfg.schedule,
+            "demo": cfg.demo,
+            "css": STATUS_CSS,
+            "ru": STATUS_RU,
+            "t": lambda ts: fmt_time(ts, tz),
+        }
+
     @app.get("/", response_class=HTMLResponse)
-    def index(request: Request):
+    def map_page(request: Request):
         cfg = manager.config()
         tz = ZoneInfo(cfg.schedule.timezone)
-        latest = {(r["site_id"], r["mirror"], r["page"], r["proxy_id"]): r for r in storage.latest_results()}
+        return TEMPLATES.TemplateResponse(request, "map.html", common(cfg, tz))
+
+    @app.get("/api/map")
+    def api_map():
+        cfg = manager.config()
+        tz = ZoneInfo(cfg.schedule.timezone)
+        return build_map(cfg, storage, lambda ts: fmt_time(ts, tz))
+
+    @app.get("/table", response_class=HTMLResponse)
+    def index(request: Request, country: str | None = None, proxy: str | None = None):
+        cfg = manager.config()
+        tz = ZoneInfo(cfg.schedule.timezone)
+        latest = storage.effective_latest()
         counts: Counter = Counter()
         problems = []
         proxy_problems: dict[str, dict] = {}
         sites = []
         for s in cfg.sites:
-            proxies = [cfg.proxy(pid) for pid in s.proxies]
+            proxies = [
+                cfg.proxy(pid) for pid in s.proxies
+                if (not country or cfg.proxy(pid).country.upper() == country.upper()) and (not proxy or pid == proxy)
+            ]
+            if not proxies:
+                continue
             groups = []
             for role, title in (("main", "Основные зеркала"), ("backup", "Запасные зеркала")):
                 rows = []
@@ -104,7 +136,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                             r = latest.get((s.id, mirror, page.label, p.id))
                             if r:
                                 counts[r["status"]] += 1
-                                if _is_proxy_issue(r):
+                                if is_proxy_issue(r):
                                     pp = proxy_problems.setdefault(p.id, {"proxy": p, "reason": r["reasons"], "n": 0, "ts": r["ts"]})
                                     pp["n"] += 1
                                 elif r["status"] != "Accessible":
@@ -117,30 +149,30 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                     groups.append({"title": title, "rows": rows})
             sites.append({"site": s, "proxies": proxies, "groups": groups})
 
-        runs = storage.last_runs(5)
+        runs = storage.last_runs(8)
+        flt = None
+        if country:
+            flt = country_info(country)[1]
+        if proxy:
+            flt = f"прокси {proxy}"
         return TEMPLATES.TemplateResponse(
             request,
-            "index.html",
+            "table.html",
             {
                 "sites": sites,
                 "counts": counts,
                 "problems": problems,
                 "proxy_problems": list(proxy_problems.values()),
                 "runs": runs,
-                "running": manager.running,
-                "last_error": manager.last_error,
-                "next_at": scheduler.next_at.astimezone(tz).strftime("%d.%m %H:%M") if scheduler.next_at else "—",
-                "schedule": cfg.schedule,
-                "css": STATUS_CSS,
-                "ru": STATUS_RU,
-                "t": lambda ts: fmt_time(ts, tz),
+                "filter": flt,
+                **common(cfg, tz),
             },
         )
 
     @app.post("/run")
-    def run_now():
+    def run_now(request: Request):
         manager.start("manual")
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(request.headers.get("referer") or "/", status_code=303)
 
     @app.get("/result/{rid}", response_class=HTMLResponse)
     def result(request: Request, rid: int):
@@ -167,7 +199,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     @app.get("/export.csv")
     def export(run: int | None = None):
-        rows = storage.run_results(run) if run else storage.latest_results()
+        rows = storage.run_results(run) if run else list(storage.effective_latest().values())
         name = f"site_checker_run_{run}.csv" if run else "site_checker_latest.csv"
         return Response(
             to_csv(rows), media_type="text/csv; charset=utf-8",
@@ -180,7 +212,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         return [
             {k: r[k] for k in ("id", "ts", "site_id", "mirror", "mirror_role", "page", "url", "proxy_id",
                                "proxy_country", "proxy_city", "status", "reasons", "http_status")}
-            for r in storage.latest_results()
+            for r in storage.effective_latest().values()
         ]
 
     @app.get("/healthz", dependencies=[])

@@ -6,9 +6,10 @@
     <h1><span class="badge {{ css[r.status] }}">{{ ru[r.status] }}</span> {{ r.url }}</h1>
     <div class="muted">{{ r.site_id }} · {{ "основное" if r.mirror_role == "main" else "запасное" }} зеркало · {{ r.proxy_country }} / {{ r.proxy_city }} ({{ r.proxy_id }}) · {{ t(r.ts) }}</div>
   </div>
-  <a href="/">← ко всем зеркалам</a>
+  <div style="display:flex;gap:12px"><a href="/">← карта</a><a href="/table">все зеркала</a></div>
 </header>
 
+{% if r.kind == "quick" %}<div class="card muted">Это быстрая проверка: только HTML страницы, без браузера и скриншота. Скриншот появится после проверки в браузере (она запускается автоматически по тревоге).</div>{% endif %}
 <div class="card">
   <h2>Почему такой итог</h2>
   <div class="reason">{{ r.reasons or "—" }}</div>
@@ -42,10 +43,11 @@
 <div class="card">
   <h2>История этого зеркала с этого гео</h2>
   <table>
-    <tr><th>Когда</th><th>Итог</th><th>HTTP</th><th>Причина</th></tr>
+    <tr><th>Когда</th><th>Проверка</th><th>Итог</th><th>HTTP</th><th>Причина</th></tr>
     {% for h in hist %}
     <tr>
       <td>{{ t(h.ts) }}</td>
+      <td class="muted">{{ {"quick": "быстрая", "alarm": "браузер, тревога", "full": "браузер"}.get(h.kind, h.kind) }}</td>
       <td><a class="badge {{ css[h.status] }}" href="/result/{{ h.id }}">{{ ru[h.status] }}</a></td>
       <td>{{ h.http_status or "—" }}</td>
       <td class="reason">{{ h.reasons }}</td>

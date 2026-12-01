@@ -9,7 +9,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import Config, Schedule, load_config
-from .runner import run_all
+from .runner import run_all, run_quick
+from .classify import PROXY_ISSUE_PREFIXES
 from .storage import Storage
 
 log = logging.getLogger("site_checker")
@@ -36,13 +37,16 @@ class RunManager:
         self.config_path = Path(config_path)
         self.storage = storage
         self._lock = threading.Lock()
-        self.running = False
+        self.running = False          # идёт браузерная проверка (плановая, ручная или по тревоге)
+        self.quick_running = False
         self.last_error: str | None = None
 
     def config(self) -> Config:
         return load_config(self.config_path)
 
     def start(self, trigger: str) -> bool:
+        if self.config().demo:
+            return False
         with self._lock:
             if self.running:
                 return False
@@ -60,6 +64,69 @@ class RunManager:
             log.exception("прогон упал")
         finally:
             self.running = False
+
+    def run_quick_and_alarm(self) -> None:
+        """Быстрая проверка всех пар; где нашлась проблема, сразу браузер со скриншотом (с лимитом частоты)."""
+        cfg = self.config()
+        if cfg.demo or self.quick_running:
+            return
+        self.quick_running = True
+        try:
+            _, bad = run_quick(cfg, self.storage, log=log.info)
+            cooldown = timedelta(minutes=cfg.schedule.alarm_cooldown_min)
+            now = datetime.now().astimezone()
+            alarm_jobs = []
+            for job, r in bad:
+                if any(x.startswith(PROXY_ISSUE_PREFIXES) for x in r.reasons):
+                    continue  # прокси не работает: браузер через него тоже ничего не покажет
+                last = self.storage.last_browser_check_ts(*job.key)
+                if last and now - datetime.fromisoformat(last) < cooldown:
+                    continue
+                alarm_jobs.append(job)
+            if not alarm_jobs:
+                return
+            with self._lock:
+                if self.running:
+                    log.info("тревога: идёт полная проверка, она покроет и эти пары")
+                    return
+                self.running = True
+            try:
+                log.warning("тревога: %d пар, запускаю проверку в браузере", len(alarm_jobs))
+                run_all(cfg, self.storage, trigger="alarm", log=log.info, jobs=alarm_jobs, kind="alarm")
+            finally:
+                self.running = False
+        except Exception:  # noqa: BLE001
+            log.exception("быстрая проверка упала")
+        finally:
+            self.quick_running = False
+
+
+class QuickScheduler(threading.Thread):
+    """Быстрая проверка каждые quick_interval_min минут."""
+
+    def __init__(self, manager: RunManager):
+        super().__init__(daemon=True)
+        self.manager = manager
+        self._stop = threading.Event()
+        self.next_at: datetime | None = None
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        self._stop.wait(30)  # дать серверу спокойно стартовать
+        while not self._stop.is_set():
+            try:
+                interval = self.manager.config().schedule.quick_interval_min
+            except Exception:  # noqa: BLE001
+                interval = 0
+            if interval <= 0:
+                self.next_at = None
+                self._stop.wait(60)
+                continue
+            self.manager.run_quick_and_alarm()
+            self.next_at = datetime.now().astimezone() + timedelta(minutes=interval)
+            self._stop.wait(interval * 60)
 
 
 class Scheduler(threading.Thread):

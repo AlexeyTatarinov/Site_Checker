@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+{% block title %}Карта доступности · Site Checker{% endblock %}
+{% block head %}
+<script src="/static/vendor/d3-array.min.js"></script>
+<script src="/static/vendor/d3-geo.min.js"></script>
+<script src="/static/vendor/topojson-client.min.js"></script>
+<style>
+:root {
+  --sea: #eef2f7; --land: #d9dee6; --land-line: #fff;
+  --c-ok: #22c55e; --c-warn: #f59e0b; --c-bad: #ef4444; --c-proxy: #94a3b8; --c-nodata: #cbd5e1;
+  --t-ok: #bbf7d0; --t-warn: #fde68a; --t-bad: #fecaca; --t-proxy: #e2e8f0; --t-nodata: #e5e7eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sea: #0b1220; --land: #1f2937; --land-line: #0b1220;
+    --c-ok: #4ade80; --c-warn: #fbbf24; --c-bad: #f87171; --c-proxy: #64748b; --c-nodata: #475569;
+    --t-ok: #14532d; --t-warn: #713f12; --t-bad: #7f1d1d; --t-proxy: #334155; --t-nodata: #273244;
+  }
+}
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+.mapcard { padding: 0; overflow: hidden; position: relative; }
+#map { display: block; width: 100%; height: auto; background: var(--sea); }
+.country { fill: var(--land); stroke: var(--land-line); stroke-width: .5; }
+.country.hl { stroke-width: 1; cursor: pointer; }
+.country.hl.ok { fill: var(--t-ok); } .country.hl.warn { fill: var(--t-warn); }
+.country.hl.bad { fill: var(--t-bad); } .country.hl.proxy, .country.hl.nodata { fill: var(--t-proxy); }
+.clabel { font: 600 13px system-ui, sans-serif; fill: var(--text); paint-order: stroke; stroke: var(--sea); stroke-width: 3px; pointer-events: none; }
+.dot { stroke: #fff; stroke-width: 2; cursor: pointer; transition: r .15s; }
+.dot:hover, .dot.sel { stroke: var(--text); }
+.dot.ok { fill: var(--c-ok); } .dot.warn { fill: var(--c-warn); } .dot.bad { fill: var(--c-bad); }
+.dot.proxy { fill: var(--card); stroke: var(--c-proxy); stroke-width: 2.5; stroke-dasharray: 3 2; } .dot.nodata { fill: var(--c-nodata); }
+.pulse { fill: none; stroke: var(--c-bad); stroke-width: 2; pointer-events: none; animation: pulse 1.6s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes pulse { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: .5; } }
+.tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; white-space: nowrap; }
+.summary { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; min-width: 150px; }
+.kpi b { display: block; font-size: 24px; line-height: 1.2; }
+.kpi span { color: var(--muted); font-size: 12px; }
+@media (max-width: 600px) {
+  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi { min-width: 0; padding: 8px 12px; } .kpi b { font-size: 18px; }
+}
+.kpi.ok b { color: var(--ok); } .kpi.bad b { color: var(--bad); } .kpi.gray b { color: var(--unknown); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.panel h2 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.alarm { border-top: 1px solid var(--line); padding: 10px 0; }
+.alarm:first-of-type { border-top: 0; }
+.alarm .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.alarm .where { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+.alarm img { width: 100%; height: 170px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 6px; display: block; }
+.panel { max-height: calc(100vh - 40px); overflow-y: auto; position: sticky; top: 20px; }
+@media (max-width: 980px) { .panel { max-height: none; position: static; } }
+.alarm .reason { font-size: 13px; margin-bottom: 6px; }
+.empty { color: var(--muted); padding: 8px 0; }
+.demo { background: var(--partial-bg); color: var(--partial); }
+.btnlink { display: inline-block; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <div>
+    <h1>Доступность сайтов по гео</h1>
+    <div class="muted" id="status">
+      {% if next_quick %}Быстрая проверка каждые {{ schedule.quick_interval_min }} мин (следующая в {{ next_quick }}) · {% endif %}
+      полная со скриншотами: {{ schedule.times | join(", ") }}
+    </div>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <a class="btnlink" href="/table">Таблица всех зеркал</a>
+    {% if not demo %}
+    <form method="post" action="/run" style="margin:0">
+      <button {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button>
+    </form>
+    {% endif %}
+  </div>
+</header>
+
+{% if demo %}<div class="card demo">Демо-режим: данные выдуманы, чтобы показать, как будет выглядеть дашборд. Реальные проверки отключены.</div>{% endif %}
+{% if last_error %}<div class="card bad">Последний прогон упал: {{ last_error }}</div>{% endif %}
+
+<div class="summary" id="summary"></div>
+
+<div class="layout">
+  <div class="card mapcard">
+    <svg id="map" viewBox="0 0 960 520" role="img" aria-label="Карта доступности"></svg>
+    <div class="tip" id="tip"></div>
+    <div class="legend">
+      <span><i style="background:var(--c-ok)"></i>всё работает</span>
+      <span><i style="background:var(--c-warn)"></i>частично / капча</span>
+      <span><i style="background:var(--c-bad)"></i>недоступно</span>
+      <span><i style="background:var(--card);border:2px dashed var(--c-proxy);width:8px;height:8px"></i>прокси не отвечает</span>
+      <span>одна точка = один прокси</span>
+    </div>
+  </div>
+  <div class="card panel" id="panel"></div>
+</div>
+
+<script>
+const STATE_RU = { ok: "всё работает", warn: "есть проблемы", bad: "недоступно", proxy: "прокси не отвечает", nodata: "нет данных" };
+const W = 960, H = 520;
+const svg = document.getElementById("map");
+const tip = document.getElementById("tip");
+const NS = "http://www.w3.org/2000/svg";
+let world = null, data = null, selected = null, projection = null;
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function draw() {
+  svg.innerHTML = "";
+  const feats = topojson.feature(world, world.objects.countries).features
+    .filter(f => f.properties.name !== "Antarctica");
+  const hl = new Map(data.countries.map(c => [c.numeric, c]));
+  // Масштаб подбираем так, чтобы все подсвеченные страны были крупно, но мир оставался узнаваемым.
+  const focus = feats.filter(f => hl.has(f.id));
+  projection = d3.geoNaturalEarth1();
+  if (focus.length) {
+    const [[x0, y0], [x1, y1]] = d3.geoBounds({ type: "FeatureCollection", features: focus });
+    const pad = 12;
+    const box = { type: "MultiPoint", coordinates: [[Math.max(x0 - pad, -180), Math.max(y0 - pad, -60)], [Math.min(x1 + pad, 180), Math.min(y1 + pad, 80)]] };
+    projection.fitExtent([[10, 10], [W - 10, H - 10]], box);
+  } else {
+    projection.fitExtent([[10, 10], [W - 10, H - 10]], { type: "Sphere" });
+  }
+  const path = d3.geoPath(projection);
+  const gLand = el("g", {}, svg);
+  for (const f of feats) {
+    const c = hl.get(f.id);
+    const p = el("path", { d: path(f), class: "country" + (c ? " hl " + c.state : "") }, gLand);
+    if (c) {
+      p.addEventListener("click", () => location.href = "/table?country=" + c.code);
+      p.addEventListener("mousemove", ev => showTip(ev, `<b>${esc(c.name)}</b><br>прокси: ${c.dots}, работают: ${c.ok_dots}`));
+      p.addEventListener("mouseleave", hideTip);
+    }
+  }
+  // Подписи стран
+  const gLab = el("g", {}, svg);
+  // Подпись ставим над страной, у узких стран (Чили) сбоку, чтобы не закрывать точки.
+  const placed = [];
+  for (const c of data.countries) {
+    const f = feats.find(f => f.id === c.numeric);
+    if (!f) continue;
+    // Берём самый крупный кусок страны, иначе острова (у Чили остров Пасхи) растягивают рамку.
+    let main = f;
+    if (f.geometry.type === "MultiPolygon") {
+      main = f.geometry.coordinates
+        .map(c => ({ type: "Feature", geometry: { type: "Polygon", coordinates: c } }))
+        .reduce((a, b) => (path.area(a) >= path.area(b) ? a : b));
+    }
+    const [[bx0, by0], [bx1, by1]] = path.bounds(main);
+    let x = (bx0 + bx1) / 2, y = by0 - 6, anchor = "middle";
+    if (bx1 - bx0 < 40) { x = bx0 - 6; y = by0 + (by1 - by0) * 0.25; anchor = "end"; }
+    const w = c.name.length * 7.5;
+    const left = anchor === "end" ? x - w : x - w / 2;
+    for (const p of placed) {
+      if (left < p.r && left + w > p.l && Math.abs(y - p.y) < 16) y = p.y + 16;
+    }
+    placed.push({ l: left, r: left + w, y });
+    const lab = el("text", { x, y, class: "clabel", "text-anchor": anchor }, gLab);
+    lab.textContent = c.name;
+  }
+  // Точки прокси. Несколько прокси в одном городе раскладываем по кругу.
+  const gDots = el("g", {}, svg);
+  const byPos = new Map();
+  for (const d of data.dots) {
+    if (d.lat == null) continue;
+    const k = d.lat.toFixed(1) + "," + d.lon.toFixed(1);
+    if (!byPos.has(k)) byPos.set(k, []);
+    byPos.get(k).push(d);
+  }
+  for (const group of byPos.values()) {
+    group.forEach((d, i) => {
+      let [x, y] = projection([d.lon, d.lat]);
+      if (group.length > 1) {
+        const a = (2 * Math.PI * i) / group.length;
+        x += 11 * Math.cos(a); y += 11 * Math.sin(a);
+      }
+      if (d.state === "bad") el("circle", { cx: x, cy: y, r: 7, class: "pulse" }, gDots);
+      const c = el("circle", { cx: x, cy: y, r: 7, class: "dot " + d.state + (selected === d.id ? " sel" : "") }, gDots);
+      c.addEventListener("click", ev => { ev.stopPropagation(); selected = d.id; draw(); renderPanel(); });
+      c.addEventListener("mousemove", ev => showTip(ev,
+        `<b>${esc(d.city || d.label)}</b> · ${esc(d.id)}<br>${STATE_RU[d.state]}${d.total ? ` · работает ${d.ok} из ${d.total}` : ""}`));
+      c.addEventListener("mouseleave", hideTip);
+    });
+  }
+  svg.onclick = () => { if (selected) { selected = null; draw(); renderPanel(); } };
+}
+
+function showTip(ev, html) {
+  const box = svg.parentElement.getBoundingClientRect();
+  tip.innerHTML = html;
+  tip.style.display = "block";
+  let x = ev.clientX - box.left + 14, y = ev.clientY - box.top + 14;
+  if (x + tip.offsetWidth > box.width) x -= tip.offsetWidth + 28;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+function renderSummary() {
+  const s = data.summary;
+  const box = document.getElementById("summary");
+  box.innerHTML = `
+    <div class="kpi ok"><b>${s.ok} из ${s.pairs}</b><span>проверок «зеркало × гео» в порядке</span></div>
+    <div class="kpi ${s.problems ? "bad" : "ok"}"><b>${s.problems}</b><span>проблем с сайтами</span></div>
+    <div class="kpi gray"><b>${s.proxy}</b><span>не проверено: прокси не отвечает</span></div>
+    <div class="kpi gray"><b>${esc(data.updated || "—")}</b><span>последний результат</span></div>`;
+}
+
+function alarmHtml(a, d) {
+  return `<div class="alarm">
+    <div class="head"><span class="badge ${a.state === "bad" ? "bad" : "partial"}">${esc(a.status_ru)}</span>
+      <b>${esc(a.site)}</b></div>
+    <div class="where">${esc(a.mirror)} (${esc(a.role)}) · ${esc(d.city || d.label)} · ${esc(a.when)}${a.quick ? " · быстрая проверка" : ""}</div>
+    <div class="reason">${esc(a.reason)}</div>
+    ${a.shot ? `<a href="/result/${a.shot_id}"><img loading="lazy" src="/shot/${encodeURI(a.shot)}" alt="что видит пользователь"></a>`
+             : `<a href="/result/${a.result_id}">подробнее</a>`}
+  </div>`;
+}
+
+function renderPanel() {
+  const panel = document.getElementById("panel");
+  if (selected) {
+    const d = data.dots.find(x => x.id === selected);
+    if (!d) { selected = null; return renderPanel(); }
+    let html = `<h2><span>${esc(d.city || d.label)} <span class="muted">${esc(d.id)}</span></span><a href="#" id="close">все тревоги</a></h2>
+      <div class="muted" style="margin-bottom:8px">${STATE_RU[d.state]} · работает ${d.ok} из ${d.total} · <a href="/table?proxy=${encodeURIComponent(d.id)}">все зеркала через этот прокси</a></div>`;
+    if (d.proxy_reason) html += `<div class="alarm"><span class="badge unknown">Прокси</span> ${esc(d.proxy_reason)}</div>`;
+    html += d.problems.length ? d.problems.map(a => alarmHtml(a, d)).join("") : (d.proxy_reason ? "" : `<div class="empty">Все сайты через этот прокси открываются нормально.</div>`);
+    panel.innerHTML = html;
+    document.getElementById("close").onclick = e => { e.preventDefault(); selected = null; draw(); renderPanel(); };
+    return;
+  }
+  const all = [];
+  for (const d of data.dots) for (const a of d.problems) all.push([a, d]);
+  all.sort((x, y) => (y[0].state === "bad") - (x[0].state === "bad"));
+  const dead = data.dots.filter(d => d.state === "proxy");
+  let html = `<h2><span>Тревоги</span><span class="muted">${all.length}</span></h2>`;
+  html += all.length ? all.map(([a, d]) => alarmHtml(a, d)).join("") : `<div class="empty">Проблем нет: все зеркала открываются со всех гео.</div>`;
+  if (dead.length) {
+    html += `<h2 style="margin-top:14px"><span>Прокси не отвечают</span><span class="muted">${dead.length}</span></h2>`;
+    html += dead.map(d => `<div class="alarm"><b>${esc(d.city)}</b> <span class="muted">${esc(d.id)}</span><div class="where">${esc(d.proxy_reason)}</div></div>`).join("");
+  }
+  panel.innerHTML = html;
+}
+
+async function refresh() {
+  try {
+    data = await (await fetch("/api/map", { cache: "no-store" })).json();
+    renderSummary(); draw(); renderPanel();
+  } catch (e) { console.error(e); }
+}
+
+(async () => {
+  world = await (await fetch("/static/vendor/countries-50m.json")).json();
+  await refresh();
+  setInterval(refresh, 60000);
+})();
+</script>
+{% endblock %}

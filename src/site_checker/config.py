@@ -22,13 +22,21 @@ class Defaults(BaseModel):
     concurrency: int = 3
     # Сервис определения IP и геолокации (формат ipinfo.io или ip-api.com).
     geo_url: str = "https://ipinfo.io/json"
+    # Быстрая проверка читает не больше стольких КБ HTML (экономия трафика прокси).
+    quick_max_kb: int = 200
     block_text: list[str] = Field(default_factory=list)
     captcha_text: list[str] = Field(default_factory=list)
 
 
 class Schedule(BaseModel):
     timezone: str = "Europe/Moscow"
+    # Полная проверка в браузере со скриншотами в эти часы.
     times: list[str] = Field(default_factory=lambda: ["09:00", "15:00", "21:00"])
+    # Быстрая проверка (только HTML, без браузера и картинок) каждые N минут. 0 = выключена.
+    quick_interval_min: int = 10
+    # Если быстрая проверка нашла проблему, сразу запускается полная проверка этой пары
+    # «зеркало + прокси» со скриншотом. Но не чаще, чем раз в N минут на одну пару.
+    alarm_cooldown_min: int = 60
 
     @field_validator("times")
     @classmethod
@@ -45,6 +53,9 @@ class Proxy(BaseModel):
     city: str = ""
     # host:port:user:pass  |  host:port  |  http://user:pass@host:port  |  пусто = без прокси
     proxy: str = ""
+    # Координаты точки на карте, если город не из встроенного справочника.
+    lat: float | None = None
+    lon: float | None = None
 
     # Разобранные части (заполняются автоматически)
     scheme: str = "http"
@@ -163,15 +174,27 @@ class Job:
     proxy: Proxy
 
     @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (self.site.id, self.mirror, self.page.label, self.proxy.id)
+
+    @property
     def url(self) -> str:
         m = urlsplit(self.mirror)
         p = urlsplit(self.page.path)
         return urlunsplit((m.scheme or "https", m.netloc, p.path or "/", p.query, ""))
 
 
+class MapSettings(BaseModel):
+    # Какие страны подсветить на карте (ISO2). Пусто = страны из списка прокси.
+    highlight: list[str] = Field(default_factory=list)
+
+
 class Config(BaseModel):
     defaults: Defaults = Field(default_factory=Defaults)
     schedule: Schedule = Field(default_factory=Schedule)
+    map: MapSettings = Field(default_factory=MapSettings)
+    # Демо-режим: данные сгенерированы, реальные проверки отключены.
+    demo: bool = False
     proxies: list[Proxy]
     sites: list[Site]
 

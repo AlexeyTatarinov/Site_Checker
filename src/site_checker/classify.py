@@ -64,3 +64,11 @@ def classify(geo: GeoResult, http: HttpResult, br: BrowserResult, is_direct: boo
     if br.failed_requests:
         return Status.PARTIAL, reasons
     return Status.ACCESSIBLE, reasons or ["ок"]
+
+
+PROXY_ISSUE_PREFIXES = ("проблема с прокси", "гео не совпало")
+
+
+def is_proxy_issue(r: dict) -> bool:
+    """Сбой прокси или неверное гео: это не проблема сайта, показываем отдельно."""
+    return r["status"] == "Inconclusive" and (r.get("reasons") or "").startswith(PROXY_ISSUE_PREFIXES)
