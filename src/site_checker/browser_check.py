@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Error as PWError, TimeoutError as PWTimeout
 
-from .config import Defaults, Proxy, UrlCheck
+from .config import Defaults, PageRules, Proxy
 from .http_check import UA
 from .models import BrowserResult
 
@@ -26,7 +26,8 @@ def _same_site(url: str, page_url: str) -> bool:
 
 def check_in_browser(
     browser: Browser,
-    url_check: UrlCheck,
+    url: str,
+    url_check: PageRules,
     proxy: Proxy,
     defaults: Defaults,
     screenshot_path: Path,
@@ -42,12 +43,12 @@ def check_in_browser(
     page.on("pageerror", lambda e: res.js_errors.append(str(e)[:300]))
 
     def on_failed(req):
-        if req.resource_type in IMPORTANT_RESOURCES and _same_site(req.url, url_check.url):
+        if req.resource_type in IMPORTANT_RESOURCES and _same_site(req.url, url):
             res.failed_requests.append(f"{req.resource_type} {req.url[:200]} ({req.failure})")
 
     def on_response(resp):
         req = resp.request
-        if resp.status >= 400 and req.resource_type in IMPORTANT_RESOURCES and _same_site(req.url, url_check.url):
+        if resp.status >= 400 and req.resource_type in IMPORTANT_RESOURCES and _same_site(req.url, url):
             if req.resource_type != "document":
                 res.failed_requests.append(f"{req.resource_type} {req.url[:200]} (HTTP {resp.status})")
 
@@ -57,7 +58,7 @@ def check_in_browser(
     timeout_ms = int(defaults.timeout_s * 1000)
     t0 = time.monotonic()
     try:
-        resp = page.goto(url_check.url, wait_until="domcontentloaded", timeout=timeout_ms)
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
         # Даём догрузиться основному контенту, но не ждём бесконечно (аналитика может висеть).
         try:
             page.wait_for_load_state("networkidle", timeout=min(timeout_ms, 10_000))

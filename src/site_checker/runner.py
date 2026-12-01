@@ -1,9 +1,11 @@
-"""Прогон всех назначений «сайт × прокси × URL»."""
+"""Прогон всех проверок «сайт × зеркало × страница × прокси» в несколько параллельных браузеров."""
 
 from __future__ import annotations
 
 import os
+import queue
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,48 +13,97 @@ from playwright.sync_api import sync_playwright
 
 from .browser_check import check_in_browser
 from .classify import classify
-from .config import Config
+from .config import Config, Job
 from .http_check import check_geo, check_http
-from .models import CheckResult
+from .models import CheckResult, GeoResult, Status
+from .storage import Storage
 
 
 def _slug(s: str) -> str:
     return re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_")[:80]
 
 
-def run_all(cfg: Config, out_dir: Path, only_site: str | None = None, only_proxy: str | None = None) -> tuple[list[CheckResult], Path]:
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    run_dir = out_dir / run_id
-    results: list[CheckResult] = []
+def _check_once(job: Job, browser, cfg: Config, geo: GeoResult, shot: Path) -> CheckResult:
     timeout = cfg.defaults.timeout_s
+    http = check_http(job.url, job.proxy, timeout)
+    br = check_in_browser(browser, job.url, job.page, job.proxy, cfg.defaults, shot)
+    status, reasons = classify(geo, http, br, job.proxy.is_direct)
+    return CheckResult(
+        timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        site_id=job.site.id, mirror=job.mirror, mirror_role=job.mirror_role, page=job.page.label,
+        url=job.url, proxy_id=job.proxy.id, proxy_country=job.proxy.country, proxy_city=job.proxy.city,
+        geo=geo, http=http, browser=br, status=status, reasons=reasons,
+    )
 
-    with sync_playwright() as pw:
-        # SITE_CHECKER_CHROMIUM: путь к своему Chromium, если не используется встроенный в Playwright
-        browser = pw.chromium.launch(executable_path=os.environ.get("SITE_CHECKER_CHROMIUM") or None)
-        geo_cache: dict = {}
-        for a in cfg.assignments:
-            if only_site and a.site != only_site:
-                continue
-            site = cfg.site(a.site)
-            for pid in a.proxies:
-                if only_proxy and pid != only_proxy:
-                    continue
-                proxy = cfg.proxy(pid)
-                if pid not in geo_cache:
-                    geo_cache[pid] = check_geo(proxy, timeout)
-                geo = geo_cache[pid]
-                for uc in site.all_url_checks():
-                    ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                    http = check_http(uc.url, proxy, timeout)
-                    shot = run_dir / "screenshots" / f"{_slug(site.id)}__{_slug(pid)}__{_slug(uc.url)}.png"
-                    br = check_in_browser(browser, uc, proxy, cfg.defaults, shot)
-                    status, reasons = classify(geo, http, br, proxy.is_direct)
-                    r = CheckResult(
-                        timestamp=ts, site_id=site.id, url=uc.url, proxy_id=pid,
-                        proxy_country=proxy.country, proxy_city=proxy.city,
-                        geo=geo, http=http, browser=br, status=status, reasons=reasons,
-                    )
-                    print(f"[{status.value}] {site.id} via {proxy.label()}: {uc.url}")
-                    results.append(r)
-        browser.close()
-    return results, run_dir
+
+def run_all(
+    cfg: Config,
+    storage: Storage,
+    trigger: str = "cli",
+    only_site: str | None = None,
+    only_proxy: str | None = None,
+    log=print,
+) -> tuple[int, list[CheckResult]]:
+    jobs = cfg.jobs(only_site, only_proxy)
+    run_id = storage.start_run(trigger, len(jobs))
+    shots_dir = storage.screens_dir / f"run_{run_id:05d}"
+    results: list[CheckResult] = []
+    res_lock = threading.Lock()
+    error = None
+    try:
+        # Гео каждого прокси проверяем один раз за прогон.
+        geo_cache: dict[str, GeoResult] = {}
+        for p in {j.proxy.id: j.proxy for j in jobs}.values():
+            g = geo_cache[p.id] = check_geo(p, cfg.defaults.timeout_s, cfg.defaults.geo_url)
+            log(f"proxy {p.id}: ip={g.exit_ip} {g.country}/{g.city} match={g.matches_expected} err={g.error}")
+
+        q: queue.Queue[Job] = queue.Queue()
+        for j in jobs:
+            q.put(j)
+        errors: list[str] = []
+
+        def worker():
+            try:
+                with sync_playwright() as pw:
+                    # SITE_CHECKER_CHROMIUM: путь к своему Chromium, если не используется встроенный в Playwright
+                    browser = pw.chromium.launch(executable_path=os.environ.get("SITE_CHECKER_CHROMIUM") or None)
+                    try:
+                        while True:
+                            try:
+                                job = q.get_nowait()
+                            except queue.Empty:
+                                return
+                            shot = shots_dir / f"{_slug(job.site.id)}__{_slug(job.proxy.id)}__{_slug(job.url)}.png"
+                            geo = geo_cache[job.proxy.id]
+                            r = _check_once(job, browser, cfg, geo, shot)
+                            # Перепроверка, чтобы не поднимать тревогу из-за разового сбоя.
+                            # Если сам прокси не работает, перепроверять смысла нет.
+                            attempt = 1
+                            while r.status != Status.ACCESSIBLE and attempt <= cfg.defaults.retries and (geo.ok or job.proxy.is_direct):
+                                attempt += 1
+                                r = _check_once(job, browser, cfg, geo, shot)
+                            r.attempts = attempt
+                            storage.add_result(run_id, r)
+                            with res_lock:
+                                results.append(r)
+                            log(f"[{r.status.value}] {job.site.id} {job.url} via {job.proxy.id}")
+                    finally:
+                        browser.close()
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{type(e).__name__}: {str(e).splitlines()[0]}")
+
+        n = max(1, min(cfg.defaults.concurrency, len(jobs)))
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        if errors:
+            error = "; ".join(sorted(set(errors)))
+            log(f"ошибки воркеров: {error}")
+    except Exception as e:  # noqa: BLE001
+        error = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        storage.finish_run(run_id, error)
+    return run_id, results

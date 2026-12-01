@@ -5,5 +5,5 @@ venv/
 *.egg-info/
 .env
 config.yaml
-results/
+data/
 .pytest_cache/

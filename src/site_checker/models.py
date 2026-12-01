@@ -56,6 +56,9 @@ class BrowserResult:
 class CheckResult:
     timestamp: str
     site_id: str
+    mirror: str
+    mirror_role: str
+    page: str
     url: str
     proxy_id: str
     proxy_country: str
@@ -65,6 +68,7 @@ class CheckResult:
     browser: BrowserResult
     status: Status = Status.INCONCLUSIVE
     reasons: list[str] = field(default_factory=list)
+    attempts: int = 1
 
     def to_dict(self) -> dict:
         d = asdict(self)

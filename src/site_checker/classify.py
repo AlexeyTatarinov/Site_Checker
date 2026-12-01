@@ -13,14 +13,14 @@ def classify(geo: GeoResult, http: HttpResult, br: BrowserResult, is_direct: boo
     # 1. Сначала убеждаемся, что сам прокси работает и стоит в нужном гео.
     if not is_direct:
         if not geo.ok:
-            return Status.INCONCLUSIVE, [f"прокси не отвечает: {geo.error}"]
+            return Status.INCONCLUSIVE, [f"проблема с прокси: {geo.error}"]
         if geo.matches_expected is False:
             return Status.INCONCLUSIVE, [f"гео не совпало: IP {geo.exit_ip} → {geo.country}/{geo.city}"]
 
     # 2. Ошибка прокси на самой проверке — это не блокировка сайта.
     err = br.error or ""
     if not br.loaded and any(m in err for m in PROXY_ERROR_MARKERS):
-        return Status.INCONCLUSIVE, [f"ошибка прокси: {err}"]
+        return Status.INCONCLUSIVE, [f"проблема с прокси: {err}"]
 
     # 3. Страница не открылась в браузере.
     if not br.loaded:

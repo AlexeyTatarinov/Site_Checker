@@ -27,13 +27,29 @@ def _client(proxy: Proxy, timeout_s: float) -> httpx.Client:
     )
 
 
-def check_geo(proxy: Proxy, timeout_s: float) -> GeoResult:
+def check_geo(proxy: Proxy, timeout_s: float, geo_url: str = GEO_URL) -> GeoResult:
     try:
         with _client(proxy, timeout_s) as c:
-            data = c.get(GEO_URL).json()
+            r = c.get(geo_url)
+        if r.status_code == 407:
+            return GeoResult(error="прокси отклонил логин/пароль (HTTP 407)")
+        if r.status_code >= 400:
+            return GeoResult(error=f"сервис геолокации ответил HTTP {r.status_code}")
+        data = r.json()
+    except httpx.ProxyError as e:
+        msg = str(e)
+        if "407" in msg:
+            return GeoResult(error="прокси отклонил логин/пароль (HTTP 407)")
+        return GeoResult(error=f"прокси не отвечает: {msg[:200]}")
     except Exception as e:  # noqa: BLE001
         return GeoResult(error=f"{type(e).__name__}: {e}")
-    res = GeoResult(ok=True, exit_ip=data.get("ip"), country=data.get("country"), city=data.get("city"))
+    # Поддерживаем формат ipinfo.io (ip, country, city) и ip-api.com (query, countryCode, city).
+    res = GeoResult(
+        ok=True,
+        exit_ip=data.get("ip") or data.get("query"),
+        country=data.get("countryCode") or data.get("country"),
+        city=data.get("city"),
+    )
     if proxy.country:
         country_ok = (res.country or "").upper() == proxy.country.upper()
         # Город сверяем мягко: геобазы часто расходятся (Mumbai/Bombay, Delhi/New Delhi).
