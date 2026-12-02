@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +21,8 @@ from .report import daily_report, frame_label, hour_frames, to_csv
 from .classify import is_proxy_issue
 from .geo import country_info
 from .mapdata import build_map
+from .mirror_changes import ingest, resolve_text
+from .slack_watch import SlackWatcher
 from .scheduler import QuickScheduler, ReportWriter, RunManager, Scheduler
 from .storage import Storage
 
@@ -64,6 +66,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     scheduler = Scheduler(manager)
     quick_scheduler = QuickScheduler(manager)
     report_writer = ReportWriter(manager)
+    slack_watcher = SlackWatcher(manager)
     auth = _auth_dependency()
 
     @asynccontextmanager
@@ -72,7 +75,9 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             scheduler.start()
             quick_scheduler.start()
             report_writer.start()
+            slack_watcher.start()
         yield
+        slack_watcher.stop()
         report_writer.stop()
         scheduler.stop()
         quick_scheduler.stop()
@@ -276,6 +281,53 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                                "proxy_country", "proxy_city", "status", "reasons", "http_status")}
             for r in storage.effective_latest().values()
         ]
+
+    # --- замены зеркал: из Slack, вставкой текста на дашборде или через API ---
+    @app.get("/mirrors", response_class=HTMLResponse)
+    def mirrors_page(request: Request, text: str = "", preview: int = 0):
+        cfg = manager.config()
+        tz = ZoneInfo(cfg.schedule.timezone)
+        return TEMPLATES.TemplateResponse(request, "mirrors.html", {
+            "cfg": cfg,
+            "changes": storage.mirror_changes(),
+            "text": text,
+            "preview": resolve_text(cfg, text) if preview and text else None,
+            "slack": cfg.slack,
+            "slack_error": slack_watcher.last_error,
+            "slack_poll": fmt_time(slack_watcher.last_poll.isoformat(), tz) if slack_watcher.last_poll else None,
+            **common(cfg, tz),
+        })
+
+    @app.post("/mirrors/paste")
+    def mirrors_paste(text: str = Form(...), action: str = Form("preview")):
+        from urllib.parse import urlencode
+
+        if action == "apply":
+            ingest(manager.config(), storage, text, "manual")
+            return RedirectResponse("/mirrors", status_code=303)
+        return RedirectResponse("/mirrors?" + urlencode({"text": text, "preview": 1}), status_code=303)
+
+    @app.post("/mirrors/{cid}/revert")
+    def mirrors_revert(cid: int):
+        ch = storage.mirror_change(cid)
+        if not ch:
+            raise HTTPException(404)
+        if ch["status"] == "applied":
+            storage.set_mirror_change_status(cid, "reverted")
+        elif ch["status"] == "reverted":
+            storage.set_mirror_change_status(cid, "applied")
+        return RedirectResponse("/mirrors", status_code=303)
+
+    @app.post("/api/mirror-changes")
+    def api_mirror_changes(payload: dict = Body(...)):
+        """Для Telegram-бота и других интеграций: {"text": "...", "source": "telegram", "ref": "...", "author": "..."}."""
+        text = str(payload.get("text") or "")
+        if not text:
+            raise HTTPException(400, "нужен text")
+        res = ingest(manager.config(), storage, text, str(payload.get("source") or "api"),
+                     payload.get("ref"), payload.get("author"))
+        return [{"old": r.old_url or r.old_token, "new": r.new_url or r.new_token, "site": r.site_id,
+                 "applied": r.ok, "problem": r.problem, "candidates": r.candidates} for r in res]
 
     @app.get("/healthz", dependencies=[])
     def health():

@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Замены зеркал · Site Checker{% endblock %}
+{% block body %}
+<header>
+  <div>
+    <h1><a href="/" style="color:inherit">← Карта</a> · Замены зеркал</h1>
+    <div class="muted">Сообщения вида «0.19 → 0.44» из Slack или вставленные сюда. Проверки сразу идут на новый адрес, config.yaml не меняется.</div>
+  </div>
+</header>
+
+<div class="card">
+  <h2>Slack</h2>
+  {% if not slack %}
+    <div class="muted">Не подключён. Добавьте блок <code>slack:</code> в config.yaml (см. config.example.yaml).</div>
+  {% elif not slack.enabled %}
+    <div class="muted">Выключен в config.yaml.</div>
+  {% elif slack_error %}
+    <span class="badge bad">Ошибка</span> {{ slack_error }}
+  {% elif slack_poll %}
+    <span class="badge ok">Читаю канал</span> <span class="muted">{{ slack.channel }}, последний опрос {{ slack_poll }}, каждые {{ slack.poll_interval_s }} с</span>
+  {% else %}
+    <span class="badge unknown">Ждёт первого опроса</span> <span class="muted">{{ slack.channel }}</span>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Вставить сообщение</h2>
+  <form method="post" action="/mirrors/paste" style="display:grid;gap:8px">
+    <textarea name="text" rows="4" style="width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)" placeholder="Например: заменили 0.19 → 0.44">{{ text }}</textarea>
+    <div style="display:flex;gap:8px">
+      <button name="action" value="preview" style="background:var(--unknown-bg);color:var(--text)">Проверить разбор</button>
+      <button name="action" value="apply">Применить</button>
+    </div>
+  </form>
+  {% if preview is not none %}
+    <div class="scroll" style="margin-top:12px"><table>
+      <tr><th>Что нашёл</th><th>Сайт</th><th>Было</th><th>Станет</th><th></th></tr>
+      {% for r in preview %}
+        <tr>
+          <td>{{ r.old_token }} → {{ r.new_token }}</td>
+          <td>{{ r.site_id or "" }}{% if r.role %} <span class="muted">({{ "осн." if r.role == "main" else "зап." }})</span>{% endif %}</td>
+          <td>{{ r.old_url or "" }}</td><td>{{ r.new_url or "" }}</td>
+          <td class="reason">{% if r.ok %}<span class="badge ok">применится</span>{% else %}<span class="badge bad">{{ r.problem }}</span>{% if r.candidates %} <small class="muted">{{ r.candidates | join(", ") }}</small>{% endif %}{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="muted">Не нашёл ни одной пары «старое → новое».</td></tr>
+      {% endfor %}
+    </table></div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Сейчас проверяются</h2>
+  <div class="scroll"><table>
+    {% for s in cfg.sites %}
+      <tr class="group"><td colspan="2">{{ s.label }}</td></tr>
+      {% for url, role in s.mirror_list() %}
+        <tr><td>{{ url }}</td><td class="muted">{{ "основное" if role == "main" else "запасное" }}</td></tr>
+      {% endfor %}
+    {% endfor %}
+  </table></div>
+</div>
+
+<div class="card">
+  <h2>Журнал замен</h2>
+  <div class="scroll"><table>
+    <tr><th>Когда</th><th>Откуда</th><th>Сайт</th><th>Было → стало</th><th>Статус</th><th></th></tr>
+    {% for c in changes %}
+      <tr>
+        <td>{{ t(c.ts) }}</td>
+        <td>{{ c.source }}{% if c.author %} <small class="muted">{{ c.author }}</small>{% endif %}</td>
+        <td>{{ c.site_id or "" }}</td>
+        <td class="reason" title="{{ c.message }}">{{ c.old_url }} → {{ c.new_url }}</td>
+        <td class="reason">
+          {% if c.status == "applied" %}<span class="badge ok">применена</span>
+          {% elif c.status == "reverted" %}<span class="badge unknown">откачена</span>
+          {% else %}<span class="badge bad">не применена</span> <small class="muted">{{ c.problem }}</small>{% endif %}
+        </td>
+        <td>{% if c.status in ("applied", "reverted") %}
+          <form method="post" action="/mirrors/{{ c.id }}/revert" style="margin:0"><button style="padding:4px 10px">{{ "Откатить" if c.status == "applied" else "Вернуть" }}</button></form>
+        {% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">Замен пока не было.</td></tr>
+    {% endfor %}
+  </table></div>
+</div>
+{% endblock %}

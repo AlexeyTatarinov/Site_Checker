@@ -189,12 +189,29 @@ class MapSettings(BaseModel):
     highlight: list[str] = Field(default_factory=list)
 
 
+class SlackSettings(BaseModel):
+    """Канал Slack, где команда пишет о замене доменов («0.19 → 0.44»)."""
+
+    enabled: bool = True
+    # ID канала (C… для открытого, G… или C… для закрытого): ссылка на канал заканчивается на него.
+    channel: str
+    # Токен: xoxp-… (личный, User OAuth Token) или xoxb-… (бот, должен быть добавлен в канал).
+    token: str
+    # Как часто читать канал.
+    poll_interval_s: int = 60
+    # При самом первом запуске разобрать сообщения за последние N часов (0 = только новые).
+    backfill_hours: float = 0
+    # Брать только сообщения этих людей (Slack user ID, U…). Пусто = от всех.
+    only_users: list[str] = Field(default_factory=list)
+
+
 class Config(BaseModel):
     defaults: Defaults = Field(default_factory=Defaults)
     schedule: Schedule = Field(default_factory=Schedule)
     map: MapSettings = Field(default_factory=MapSettings)
     # Демо-режим: данные сгенерированы, реальные проверки отключены.
     demo: bool = False
+    slack: SlackSettings | None = None
     proxies: list[Proxy]
     sites: list[Site]
 

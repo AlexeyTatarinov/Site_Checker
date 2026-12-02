@@ -138,6 +138,7 @@ button[disabled] { opacity: .5; cursor: default; }
     <button class="chip-alarm none" id="alarmBtn">Тревог нет</button>
     <div class="dropdown" id="alarmList"></div>
     <a class="btn" href="/table">Таблица</a>
+    <a class="btn" href="/mirrors" title="Замены доменов из Slack и вручную">Замены</a>
     <label class="btn" title="Загрузить ежедневные отчёты (.json) и пролистать их">Загрузить отчёты<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
     {% if not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button></form>{% endif %}
   </div>

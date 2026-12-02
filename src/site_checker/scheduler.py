@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import Config, Schedule, load_config
+from .mirror_changes import apply_changes
 from .runner import run_all, run_quick
 from .classify import PROXY_ISSUE_PREFIXES
 from .storage import Storage
@@ -42,7 +43,8 @@ class RunManager:
         self.last_error: str | None = None
 
     def config(self) -> Config:
-        return load_config(self.config_path)
+        """config.yaml + замены зеркал из Slack/дашборда поверх него."""
+        return apply_changes(load_config(self.config_path), self.storage.active_mirror_changes())
 
     def start(self, trigger: str) -> bool:
         if self.config().demo:

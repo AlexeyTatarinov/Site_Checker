@@ -44,6 +44,22 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE INDEX IF NOT EXISTS ix_results_key ON results(site_id, mirror, page, proxy_id, id);
 CREATE INDEX IF NOT EXISTS ix_results_run ON results(run_id);
+CREATE TABLE IF NOT EXISTS mirror_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    site_id TEXT,
+    role TEXT,
+    old_url TEXT,
+    new_url TEXT,
+    status TEXT NOT NULL,              -- applied | reverted | unresolved
+    problem TEXT,                      -- почему не применили (для unresolved)
+    source TEXT NOT NULL,              -- slack | manual | api
+    source_ref TEXT,                   -- id сообщения в источнике (ts в Slack), чтобы не применить дважды
+    message TEXT,                      -- исходный текст сообщения
+    author TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_mirror_changes_ref ON mirror_changes(source, source_ref);
+CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 """
 
 
@@ -217,3 +233,45 @@ class Storage:
     def run_results(self, run_id: int) -> list[dict]:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM results WHERE run_id=? ORDER BY id", (run_id,))]
+
+    # --- замены зеркал (см. mirror_changes.py) ---
+    def add_mirror_change(self, *, site_id, role, old_url, new_url, status, problem, source, source_ref, message,
+                          author=None, ts: str | None = None) -> int:
+        with self._lock, self._conn() as c:
+            cur = c.execute(
+                """INSERT INTO mirror_changes(ts, site_id, role, old_url, new_url, status, problem, source, source_ref,
+                   message, author) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (ts or _now(), site_id, role, old_url, new_url, status, problem, source, source_ref, message, author),
+            )
+            return int(cur.lastrowid)
+
+    def seen_source_ref(self, source: str, ref: str) -> bool:
+        with self._conn() as c:
+            return c.execute("SELECT 1 FROM mirror_changes WHERE source=? AND source_ref=? LIMIT 1",
+                             (source, ref)).fetchone() is not None
+
+    def active_mirror_changes(self) -> list[dict]:
+        with self._conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM mirror_changes WHERE status='applied' ORDER BY id")]
+
+    def mirror_changes(self, n: int = 200) -> list[dict]:
+        with self._conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM mirror_changes ORDER BY id DESC LIMIT ?", (n,))]
+
+    def mirror_change(self, cid: int) -> dict | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM mirror_changes WHERE id=?", (cid,)).fetchone()
+            return dict(r) if r else None
+
+    def set_mirror_change_status(self, cid: int, status: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("UPDATE mirror_changes SET status=? WHERE id=?", (status, cid))
+
+    def kv_get(self, k: str) -> str | None:
+        with self._conn() as c:
+            r = c.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+            return r["v"] if r else None
+
+    def kv_set(self, k: str, v: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("INSERT INTO kv(k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
