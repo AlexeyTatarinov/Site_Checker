@@ -211,6 +211,54 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
     return new, env_updates
 
 
+def _write_config(config_path: Path, new: dict) -> None:
+    if config_path.exists():
+        config_path.with_suffix(".yaml.bak").write_text(config_path.read_text(encoding="utf-8"), encoding="utf-8")
+    header = ("# Этот файл можно править на дашборде: страница «Настройки».\n"
+              "# Логины и пароли прокси лежат в .env, здесь только ссылки ${PROXY_…}.\n")
+    config_path.write_text(header + yaml.safe_dump(new, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def set_paused(config_path: Path, paused: bool) -> None:
+    raw, err = load_raw(config_path)
+    if err:
+        raise ValueError(err)
+    raw.setdefault("schedule", {})["paused"] = bool(paused)
+    _write_config(config_path, raw)
+
+
+def apply_checks(raw: dict, checks: dict) -> list[str]:
+    """Раздел «Проверки» формы → schedule / defaults / cost в config.yaml."""
+    if not checks:
+        return []
+    sch = dict(raw.get("schedule") or {})
+    dfl = dict(raw.get("defaults") or {})
+    cost = dict(raw.get("cost") or {})
+    try:
+        sch["paused"] = bool(checks.get("paused"))
+        sch["quick_interval_min"] = max(0, int(checks.get("quick_interval_min") or 0))
+        sch["alarm_enabled"] = bool(checks.get("alarm_enabled"))
+        sch["alarm_cooldown_min"] = max(5, int(checks.get("alarm_cooldown_min") or 60))
+        every = str(checks.get("full_every_h") or "0")
+        if every == "custom":
+            sch["times"] = [t.strip() for t in str(checks.get("full_times") or "").replace(";", ",").split(",") if t.strip()]
+        else:
+            h = int(every)
+            sch["times"] = [f"{x:02d}:00" for x in range(0, 24, h)] if h > 0 else []
+        ah = (checks.get("active_from") or "", checks.get("active_to") or "")
+        sch["active_hours"] = f"{ah[0]}-{ah[1]}" if checks.get("limit_hours") and all(ah) else ""
+        if checks.get("timezone"):
+            sch["timezone"] = str(checks["timezone"])
+        dfl["quick_max_kb"] = max(20, int(checks.get("quick_max_kb") or 200))
+        dfl["retries"] = max(0, min(3, int(checks.get("retries") or 0)))
+        cost["price_per_gb"] = float(checks.get("price_per_gb") or 0.49)
+        cost["multiplier"] = max(1.0, float(checks.get("multiplier") or 1))
+    except (TypeError, ValueError) as e:
+        return [f"Проверки: неверное число ({e})"]
+    raw["schedule"], raw["defaults"], raw["cost"] = sch, dfl, cost
+    return []
+
+
 def save(config_path: Path, form: dict, template: Path | None = None) -> list[str]:
     """Проверяет и сохраняет. Возвращает список ошибок (пустой = сохранено)."""
     env_path = config_path.parent / ".env"
@@ -219,7 +267,7 @@ def save(config_path: Path, form: dict, template: Path | None = None) -> list[st
     raw, _ = load_raw(config_path, template)
     new, env_updates = apply_form(raw, form, env)
 
-    errors = []
+    errors = apply_checks(new, form.get("checks") or {})
     if not new["proxies"]:
         errors.append("Добавьте хотя бы один прокси.")
     if not new["sites"]:
@@ -254,9 +302,5 @@ def save(config_path: Path, form: dict, template: Path | None = None) -> list[st
             env_updates[var] = v
     if env_updates:
         write_env(env_path, env_updates)
-    if config_path.exists():
-        config_path.with_suffix(".yaml.bak").write_text(config_path.read_text(encoding="utf-8"), encoding="utf-8")
-    header = ("# Этот файл можно править на дашборде: страница «Настройки».\n"
-              "# Логины и пароли прокси лежат в .env, здесь только ссылки ${PROXY_…}.\n")
-    config_path.write_text(header + yaml.safe_dump(new, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    _write_config(config_path, new)
     return []

@@ -137,6 +137,27 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     config_path = Path(config_path)
     template_path = config_path.parent / "config.india.yaml"
 
+    def checks_form(raw: dict) -> dict:
+        from .config import CostSettings, Defaults, Schedule
+
+        sch = Schedule.model_validate({k: v for k, v in (raw.get("schedule") or {}).items() if k in Schedule.model_fields})
+        dfl = Defaults.model_validate({k: v for k, v in (raw.get("defaults") or {}).items() if k in Defaults.model_fields})
+        cost = CostSettings.model_validate(raw.get("cost") or {})
+        every = "0"
+        for h in (1, 2, 3, 4, 6, 8, 12, 24):
+            if sch.times == [f"{x:02d}:00" for x in range(0, 24, h)]:
+                every = str(h)
+        if sch.times and every == "0":
+            every = "custom"
+        a, _, b = (sch.active_hours or "09:00-21:00").partition("-")
+        return {
+            "paused": sch.paused, "quick_interval_min": sch.quick_interval_min, "alarm_enabled": sch.alarm_enabled,
+            "alarm_cooldown_min": sch.alarm_cooldown_min, "full_every_h": every, "full_times": ", ".join(sch.times),
+            "limit_hours": bool(sch.active_hours), "active_from": a, "active_to": b, "timezone": sch.timezone,
+            "quick_max_kb": dfl.quick_max_kb, "retries": dfl.retries,
+            "price_per_gb": cost.price_per_gb, "multiplier": cost.multiplier, "full_mb": cost.full_mb, "quick_kb": cost.quick_kb,
+        }
+
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request, saved: int = 0):
         env_path = config_path.parent / ".env"
@@ -152,10 +173,19 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         return render(request, "settings.html", {
             "form": form, "problem": problem, "saved": saved, "countries": countries,
             "running": manager.running,
+            "checks": checks_form(raw),
+            "pairs": sum(len(s.get("proxies") or []) * (len((s.get("mirrors") or {}).get("main") or []) + len((s.get("mirrors") or {}).get("backup") or [])) * max(1, len(s.get("pages") or [1])) for s in raw.get("sites") or []),
             "traffic": storage.traffic((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")),
             "access": {"admin_user": auth.admin_user(), "viewer_user": auth.viewer_user(),
                        "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password())},
         })
+
+    @app.post("/api/pause")
+    async def pause(request: Request):
+        """Пауза или продолжение автопроверок (кнопка в шапке)."""
+        body = await request.json()
+        settings_mod.set_paused(config_path, bool(body.get("paused")))
+        return {"ok": True, "paused": bool(body.get("paused"))}
 
     @app.post("/api/settings")
     async def settings_save(request: Request):
@@ -189,6 +219,8 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         return Markup('<time data-ts="{}">{}</time>').format(ts, fmt_time(ts, tz))
 
     def next_check_ts(cfg):
+        if cfg.schedule.paused:
+            return None
         cands = [x for x in (quick_scheduler.next_at if cfg.schedule.quick_interval_min else None,
                              scheduler.next_at) if x]
         return min(cands).astimezone(timezone.utc).isoformat(timespec="seconds") if cands else None
@@ -234,6 +266,8 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             snap["next_ts"] = next_check_ts(cfg)
             snap["progress"] = run_progress()
             snap["manual_only"] = not cfg.schedule.times and not cfg.schedule.quick_interval_min
+            snap["paused"] = cfg.schedule.paused
+            snap["active_hours"] = cfg.schedule.active_hours
         return snap
 
     @app.get("/api/timeline")

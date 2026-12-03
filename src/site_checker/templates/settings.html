@@ -18,6 +18,14 @@ textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consol
 .msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-line; }
 .chk { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
 .chk label { display: flex; gap: 6px; align-items: center; color: var(--text); }
+.row { display: flex; gap: 8px; align-items: center; color: var(--text); }
+.ckgrid { display: flex; flex-direction: column; margin-top: 10px; }
+.ckrow { display: grid; grid-template-columns: minmax(220px, 1.2fr) 2fr minmax(150px, .8fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.ckname { font-weight: 500; }
+.ckctl { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ckctl select, .ckctl input, #checksCard input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; }
+.ckcost { font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .ckrow { grid-template-columns: 1fr; } .ckcost { text-align: left; } }
 .bar2 { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; display: flex; gap: 10px; align-items: center; }
 </style>
 {% endblock %}
@@ -30,6 +38,54 @@ textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consol
 {% if saved %}<div class="msg ok">{{ _("set_saved") | safe }}</div>{% endif %}
 {% if problem and not saved %}<div class="msg partial">{{ _("set_not_ready") }} {{ problem }}</div>{% endif %}
 <div class="msg bad" id="errors" style="display:none"></div>
+
+<div class="card" id="checksCard">
+  <h2>{{ _("ck_title") }}</h2>
+  <label class="row" style="font-weight:600"><input type="checkbox" id="ckPaused" {% if checks.paused %}checked{% endif %}> {{ _("ck_pause_label") }}</label>
+  <div class="msg partial" id="pausedNote" style="margin:8px 0 0;{% if not checks.paused %}display:none{% endif %}">{{ _("ck_paused") }}</div>
+
+  <div class="ckgrid">
+    <div class="ckrow">
+      <div class="ckname">{{ _("ck_quick") }}</div>
+      <div class="ckctl">{{ _("ck_every") }}
+        <select id="ckQuick">{% for m in [0, 5, 10, 15, 20, 30, 60, 120] %}<option value="{{ m }}" {% if checks.quick_interval_min == m %}selected{% endif %}>{{ m if m else _("ck_off") }}</option>{% endfor %}
+          {% if checks.quick_interval_min not in [0, 5, 10, 15, 20, 30, 60, 120] %}<option value="{{ checks.quick_interval_min }}" selected>{{ checks.quick_interval_min }}</option>{% endif %}</select> {{ _("ck_min") }}
+        · {{ _("ck_quick_kb") }} <select id="ckKb">{% for k in [50, 100, 200, 500] %}<option value="{{ k }}" {% if checks.quick_max_kb == k %}selected{% endif %}>{{ k }}</option>{% endfor %}{% if checks.quick_max_kb not in [50, 100, 200, 500] %}<option value="{{ checks.quick_max_kb }}" selected>{{ checks.quick_max_kb }}</option>{% endif %}</select> {{ _("ck_kb") }}
+        · {{ _("ck_retries") }} <select id="ckRetries">{% for k in [0, 1, 2] %}<option value="{{ k }}" {% if checks.retries == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></div>
+      <div class="ckcost" id="costQuick"></div>
+    </div>
+    <div class="ckrow">
+      <div class="ckname"><label class="row"><input type="checkbox" id="ckAlarm" {% if checks.alarm_enabled %}checked{% endif %}> {{ _("ck_alarm") }}</label></div>
+      <div class="ckctl">{{ _("ck_cooldown") }} <select id="ckCooldown">{% for m in [15, 30, 60, 120, 240] %}<option value="{{ m }}" {% if checks.alarm_cooldown_min == m %}selected{% endif %}>{{ m }}</option>{% endfor %}{% if checks.alarm_cooldown_min not in [15, 30, 60, 120, 240] %}<option value="{{ checks.alarm_cooldown_min }}" selected>{{ checks.alarm_cooldown_min }}</option>{% endif %}</select> {{ _("ck_min") }}</div>
+      <div class="ckcost" id="costAlarm"></div>
+    </div>
+    <div class="ckrow">
+      <div class="ckname">{{ _("ck_full") }}</div>
+      <div class="ckctl"><select id="ckFull">
+          <option value="0" {% if checks.full_every_h == "0" %}selected{% endif %}>{{ _("ck_full_off") }}</option>
+          {% for h in [1, 2, 3, 4, 6, 8, 12, 24] %}<option value="{{ h }}" {% if checks.full_every_h == h|string %}selected{% endif %}>{{ _("ck_every") }} {{ h }} {{ _("ck_hours") }}</option>{% endfor %}
+          <option value="custom" {% if checks.full_every_h == "custom" %}selected{% endif %}>{{ _("ck_full_custom") }}</option>
+        </select>
+        <input id="ckTimes" value="{{ checks.full_times }}" placeholder="10:00, 18:00" style="width:160px;{% if checks.full_every_h != 'custom' %}display:none{% endif %}"></div>
+      <div class="ckcost" id="costFull"></div>
+    </div>
+    <div class="ckrow">
+      <div class="ckname"><label class="row"><input type="checkbox" id="ckLimit" {% if checks.limit_hours %}checked{% endif %}> {{ _("ck_hours_label") }}</label></div>
+      <div class="ckctl"><input type="time" id="ckFrom" value="{{ checks.active_from }}"> — <input type="time" id="ckTo" value="{{ checks.active_to }}">
+        <span class="hint">{{ _("ck_hours_hint") }} <span id="tzName"></span></span></div>
+      <div class="ckcost"></div>
+    </div>
+  </div>
+
+  <h3 style="margin:16px 0 6px;font-size:14px">{{ _("ck_cost") }}</h3>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 260px))">
+    <label class="f">{{ _("ck_price") }}<input id="ckPrice" type="number" step="0.01" min="0" value="{{ checks.price_per_gb }}"></label>
+    <label class="f">{{ _("ck_mult") }}<input id="ckMult" type="number" step="0.5" min="1" value="{{ checks.multiplier }}"></label>
+    <label class="f">{{ _("ck_left") }}<input id="ckLeft" type="number" min="0" placeholder="79"></label>
+  </div>
+  <div id="costTotal" style="margin-top:10px;font-weight:600"></div>
+  <p class="hint" id="costBasis"></p>
+</div>
 
 <div class="card">
   <h2>{{ _("set_proxies") }}</h2>
@@ -110,6 +166,13 @@ textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consol
 
 <script>
 const FORM = {{ form | tojson }};
+const CK = {{ checks | tojson }}, TRAFFIC = {{ traffic | tojson }}, LANG = document.documentElement.lang;
+const LANG_CUR = {{ lang | tojson }};
+const CT = { day: {{ _("ck_day") | tojson }}, month: {{ _("ck_month") | tojson }}, total: {{ _("ck_total") | tojson }},
+  pairs: {{ _("ck_pairs") | tojson }}, basis: {{ _("ck_based_on") | tojson }}, real: {{ _("ck_src_real") | tojson }},
+  guess: {{ _("ck_src_guess") | tojson }}, trial: {{ _("ck_trial") | tojson }}, perAlarm: {{ _("ck_row_alarm") | tojson }},
+  h: {{ _("ck_h") | tojson }}, d: {{ _("ck_d") | tojson }} };
+const fmtS = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
 const T = {pwSaved: {{ _("set_pw_saved") | tojson }}, addFirst: {{ _("set_add_proxy_first") | tojson }}, saving: {{ _("set_saving") | tojson }}, serverErr: {{ _("set_server_err") | tojson }}};
 const $ = (s, el = document) => el.querySelector(s);
 const proxiesEl = $("#proxies"), sitesEl = $("#sites");
@@ -210,15 +273,74 @@ $("#save").onclick = async () => {
     main: $("[name=main]", el).value, backup: $("[name=backup]", el).value,
     proxies: [...el.querySelectorAll(".chk input:checked")].map(i => i.value),
   }));
+  const checks = {
+    paused: $("#ckPaused").checked, quick_interval_min: +$("#ckQuick").value, quick_max_kb: +$("#ckKb").value,
+    retries: +$("#ckRetries").value, alarm_enabled: $("#ckAlarm").checked, alarm_cooldown_min: +$("#ckCooldown").value,
+    full_every_h: $("#ckFull").value, full_times: $("#ckTimes").value, limit_hours: $("#ckLimit").checked,
+    active_from: $("#ckFrom").value, active_to: $("#ckTo").value, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    price_per_gb: +$("#ckPrice").value, multiplier: +$("#ckMult").value,
+  };
   const access = { admin_user: $("#adminUser").value, admin_password: $("#adminPw").value,
     viewer_user: $("#viewerUser").value, viewer_password: $("#viewerPw").value };
   $("#status").textContent = T.saving;
-  const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxies, sites, access }) });
+  const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxies, sites, access, checks }) });
   const j = await r.json().catch(() => ({ ok: false, errors: [T.serverErr] }));
   if (j.ok) { location.href = "/settings?saved=1"; return; }
   $("#status").textContent = "";
   const box = $("#errors"); box.style.display = ""; box.textContent = (j.errors || [j.detail || "Ошибка"]).join("\n");
   window.scrollTo(0, 0);
 };
+
+// ---------- подсчёт расхода ----------
+function pairsNow() {
+  let n = 0;
+  sitesEl.querySelectorAll(".site").forEach(el => {
+    const mirrors = ($("[name=main]", el).value + "\n" + $("[name=backup]", el).value).split(/[\s,;]+/).filter(Boolean).length;
+    n += mirrors * el.querySelectorAll(".chk input:checked").length;
+  });
+  return n;
+}
+const UMB = LANG_CUR === "en" ? "MB" : "МБ", UGB = LANG_CUR === "en" ? "GB" : "ГБ";
+function mb(x) { return x >= 1024 ? (x / 1024).toFixed(1) + " " + UGB : x >= 10 ? Math.round(x) + " " + UMB : x.toFixed(1) + " " + UMB; }
+function usd(x) { return "$" + (x < 1 ? x.toFixed(2) : x.toFixed(1)); }
+function activeShare() {
+  if (!$("#ckLimit").checked) return 1;
+  const [a, b] = [$("#ckFrom").value, $("#ckTo").value].map(t => { const [h, m] = (t || "0:0").split(":").map(Number); return h * 60 + m; });
+  const span = b > a ? b - a : 1440 - a + b;
+  return Math.max(0, Math.min(1, span / 1440));
+}
+function recalc() {
+  const P = pairsNow(), mult = Math.max(1, +$("#ckMult").value || 1), price = +$("#ckPrice").value || 0;
+  const realKb = TRAFFIC.quick ? TRAFFIC.quick_bytes / 1024 / TRAFFIC.quick * 1.15 : 0;
+  const capKb = +$("#ckKb").value;
+  const quickKb = realKb ? Math.min(realKb, capKb) : Math.min(CK.quick_kb, capKb);
+  const fullMb = CK.full_mb, share = activeShare(), paused = $("#ckPaused").checked;
+  const qi = +$("#ckQuick").value;
+  const quickDay = paused || !qi ? 0 : P * (1440 / qi) * share * quickKb / 1024 * mult;
+  const fv = $("#ckFull").value;
+  const fullRuns = paused ? 0 : fv === "custom" ? $("#ckTimes").value.split(/[,;]/).filter(x => x.trim()).length : fv === "0" ? 0 : 24 / +fv * share;
+  const fullDay = fullRuns * P * fullMb * mult;
+  const alarmOne = P * fullMb * mult;
+  const cell = (d) => d ? `${mb(d)} / ${CT.day} · <b>${usd(d * 30 / 1024 * price)}</b> / ${CT.month}` : "—";
+  $("#costQuick").innerHTML = cell(quickDay);
+  $("#costFull").innerHTML = cell(fullDay);
+  $("#costAlarm").innerHTML = $("#ckAlarm").checked && !paused ? `${mb(alarmOne)} · ${usd(alarmOne / 1024 * price)}` : "—";
+  const day = quickDay + fullDay;
+  let txt = `${CT.total}: ${mb(day)} / ${CT.day} ≈ ${mb(day * 30)} ≈ ${usd(day * 30 / 1024 * price)} / ${CT.month} · ${fmtS(CT.pairs, { n: P })}`;
+  const left = +$("#ckLeft").value;
+  if (left && day > 0) {
+    const hours = left / (day / 24);
+    txt += ` · ${fmtS(CT.trial, { mb: left })} ${hours < 48 ? Math.round(hours) + " " + CT.h : Math.round(hours / 24) + " " + CT.d}`;
+  }
+  $("#costTotal").textContent = txt;
+  $("#costBasis").textContent = fmtS(CT.basis, { kb: Math.round(quickKb), src: realKb ? CT.real : CT.guess, mb: fullMb }) + (mult > 1 ? ` ×${mult}` : "");
+  $("#pausedNote").style.display = paused ? "" : "none";
+  $("#ckTimes").style.display = fv === "custom" ? "" : "none";
+}
+$("#tzName").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+document.addEventListener("input", recalc);
+document.addEventListener("change", recalc);
+document.addEventListener("click", ev => { if (ev.target.closest(".del, .copy, #addProxy, #addSite")) setTimeout(recalc, 0); });
+recalc();
 </script>
 {% endblock %}

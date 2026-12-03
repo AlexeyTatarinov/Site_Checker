@@ -37,6 +37,33 @@ class Schedule(BaseModel):
     # Если быстрая проверка нашла проблему, сразу запускается полная проверка этой пары
     # «зеркало + прокси» со скриншотом. Но не чаще, чем раз в N минут на одну пару.
     alarm_cooldown_min: int = 60
+    # Скриншот в браузере сразу, когда лёгкая проверка нашла проблему.
+    alarm_enabled: bool = True
+    # Пауза: автоматические проверки (лёгкие, по расписанию, тревоги) не идут. Кнопка «Проверить сейчас» работает.
+    paused: bool = False
+    # Часы работы автопроверок, например "09:00-21:00" (по timezone). Пусто = круглосуточно.
+    active_hours: str = ""
+
+    @field_validator("active_hours")
+    @classmethod
+    def _hours(cls, v: str) -> str:
+        v = (v or "").strip()
+        if v and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d", v):
+            raise ValueError(f"часы работы '{v}' должны быть в формате ЧЧ:ММ-ЧЧ:ММ")
+        return v
+
+    def is_active(self, now) -> bool:
+        """Можно ли сейчас запускать автопроверки (не пауза и попадаем в часы работы)."""
+        if self.paused:
+            return False
+        if not self.active_hours:
+            return True
+        from zoneinfo import ZoneInfo
+
+        local = now.astimezone(ZoneInfo(self.timezone))
+        a, b = self.active_hours.split("-")
+        cur = local.strftime("%H:%M")
+        return a <= cur < b if a <= b else (cur >= a or cur < b)
 
     @field_validator("times")
     @classmethod
@@ -186,6 +213,14 @@ class Job:
         return urlunsplit((m.scheme or "https", m.netloc, p.path or "/", p.query, ""))
 
 
+class CostSettings(BaseModel):
+    """Для подсказок о расходе трафика на странице «Настройки»."""
+    price_per_gb: float = 0.49      # $ за ГБ у провайдера прокси
+    multiplier: float = 1           # множитель расхода (например, ×4 за фильтр провайдера у Evomi)
+    full_mb: float = 4              # примерный вес одной проверки в браузере со скриншотом, МБ
+    quick_kb: float = 50            # примерный вес лёгкой проверки, КБ (пока нет реальных замеров)
+
+
 class MapSettings(BaseModel):
     # Какие страны подсветить на карте (ISO2). Пусто = страны из списка прокси.
     highlight: list[str] = Field(default_factory=list)
@@ -195,6 +230,7 @@ class Config(BaseModel):
     defaults: Defaults = Field(default_factory=Defaults)
     schedule: Schedule = Field(default_factory=Schedule)
     map: MapSettings = Field(default_factory=MapSettings)
+    cost: CostSettings = Field(default_factory=CostSettings)
     # Демо-режим: данные сгенерированы, реальные проверки отключены.
     demo: bool = False
     proxies: list[Proxy]

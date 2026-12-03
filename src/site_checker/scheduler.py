@@ -75,11 +75,13 @@ class RunManager:
     def run_quick_and_alarm(self) -> None:
         """Быстрая проверка всех пар; где нашлась проблема, сразу браузер со скриншотом (с лимитом частоты)."""
         cfg = self.config()
-        if cfg.demo or self.quick_running:
+        if cfg.demo or self.quick_running or not cfg.schedule.is_active(datetime.now().astimezone()):
             return
         self.quick_running = True
         try:
             _, bad = run_quick(cfg, self.storage, log=log.info)
+            if not cfg.schedule.alarm_enabled:
+                return
             cooldown = timedelta(minutes=cfg.schedule.alarm_cooldown_min)
             now = datetime.now().astimezone()
             alarm_jobs = []
@@ -122,18 +124,28 @@ class QuickScheduler(threading.Thread):
 
     def run(self) -> None:
         self._stop.wait(30)  # дать серверу спокойно стартовать
+        last_run: datetime | None = None
         while not self._stop.is_set():
             try:
-                interval = self.manager.config().schedule.quick_interval_min
+                sch = self.manager.config().schedule
+                interval = sch.quick_interval_min
+                active = sch.is_active(datetime.now().astimezone())
             except Exception:  # noqa: BLE001
-                interval = 0
-            if interval <= 0:
+                interval, active = 0, False
+            # Настройки перечитываются каждые 20 секунд: пауза, интервал и часы работы действуют сразу.
+            if interval <= 0 or not active:
                 self.next_at = None
-                self._stop.wait(60)
+                self._stop.wait(20)
                 continue
-            self.manager.run_quick_and_alarm()
-            self.next_at = datetime.now().astimezone() + timedelta(minutes=interval)
-            self._stop.wait(interval * 60)
+            now = datetime.now().astimezone()
+            due = last_run + timedelta(minutes=interval) if last_run else now
+            if now >= due:
+                last_run = now
+                self.next_at = now + timedelta(minutes=interval)
+                self.manager.run_quick_and_alarm()
+            else:
+                self.next_at = due
+            self._stop.wait(20)
 
 
 class Scheduler(threading.Thread):
@@ -165,7 +177,9 @@ class Scheduler(threading.Thread):
             while not self._stop.is_set():
                 left = (self.next_at - datetime.now().astimezone()).total_seconds()
                 if left <= 0:
-                    if not self.manager.start("schedule"):
+                    if not self.manager.config().schedule.is_active(datetime.now().astimezone()):
+                        log.info("плановая проверка пропущена: пауза или вне часов работы")
+                    elif not self.manager.start("schedule"):
                         log.warning("прошлый прогон ещё идёт, пропускаю этот запуск")
                     break
                 self._stop.wait(min(left, 60))

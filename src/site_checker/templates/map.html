@@ -177,6 +177,7 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
     <div class="dropdown" id="alarmList"></div>
   </div>
   <div class="actions">
+    {% if role == "admin" and not demo %}<button id="pauseBtn" title="{{ _("ck_pause_label") }}"></button>{% endif %}
     {% if role == "admin" and not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" id="runBtn" {% if running %}disabled{% endif %}>{% if running %}{{ _("checking") }}{% else %}{{ _("check_now") }}{% endif %}</button></form>{% endif %}
     {% include "partials/langs.html" %}
     {% if role == "admin" %}
@@ -527,14 +528,32 @@ function renderStatusLine() {
   }
   if (snap.updated_ts) parts.push(esc(fmt(L.last_check, { time: tm(snap.updated_ts) })) + ` <span style="opacity:.7">(${esc(relTime(snap.updated_ts))})</span>`);
   if (live) {
-    if (snap.next_ts) {
+    if (snap.paused) parts.push(`<b style="color:#b45309">⏸ ${esc(L.status_paused)}</b>`);
+    else if (snap.next_ts) {
       const mins = Math.ceil((new Date(snap.next_ts) - Date.now()) / 60000);
       parts.push(esc(mins >= 1 ? fmt(L.next_check, { mins }) : L.next_check_soon));
     } else if (snap.manual_only !== undefined) parts.push(esc(L.next_manual));
+    if (snap.active_hours && !snap.paused) parts.push(esc(fmt(L.status_hours, { hours: snap.active_hours })));
     if (snap.summary.proxy) parts.push(esc(fmt(L.status_proxy, { n: snap.summary.proxy })));
   }
   el.innerHTML = parts.join(" · ");
+  renderPauseBtn();
 }
+// Кнопка «Пауза / Продолжить» для автопроверок (только администратор).
+function renderPauseBtn() {
+  const b = document.getElementById("pauseBtn");
+  if (!b || !snap) return;
+  b.textContent = snap.paused ? "▶ " + L.resume_btn : "⏸ " + L.pause_btn;
+  b.className = snap.paused ? "primary" : "";
+}
+const pauseBtnEl = document.getElementById("pauseBtn");
+if (pauseBtnEl) pauseBtnEl.onclick = async () => {
+  pauseBtnEl.disabled = true;
+  try {
+    const r = await fetch("/api/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paused: !snap.paused }) });
+    if (r.ok) { const j = await r.json(); snap.paused = j.paused; if (j.paused) snap.next_ts = null; renderStatusLine(); setTimeout(() => location.reload(), 300); }
+  } finally { pauseBtnEl.disabled = false; }
+};
 setInterval(renderStatusLine, 20000);
 function renderAlarms() {
   const items = [];

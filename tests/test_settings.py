@@ -94,3 +94,37 @@ def test_copy_proxy_with_other_isp(tmp_path, monkeypatch):
     assert [p.password for p in cfg.proxies] == ["pw_country-IN_isp-jio", "pw_country-IN_isp-airtel"]
     assert [p.isp for p in cfg.proxies] == ["Jio", "Airtel"]
     assert cfg.sites[0].proxies == ["india-1", "in-2"]
+
+
+def test_checks_section_saved_and_pause(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch)
+    html = c.get("/settings").text
+    assert 'id="ckPaused"' in html and 'id="costTotal"' in html
+    form = {
+        "proxies": [{"id": "india-1", "country": "IN", "city": "", "address": "h.example:1000", "username": "u", "password": ""}],
+        "sites": [{"id": "s", "name": "S", "title": "", "main": "https://a.com", "backup": "", "proxies": ["india-1"]}],
+        "checks": {"paused": True, "quick_interval_min": "10", "alarm_enabled": True, "alarm_cooldown_min": "60",
+                   "full_every_h": "6", "limit_hours": True, "active_from": "08:00", "active_to": "23:00",
+                   "timezone": "Europe/Paris", "quick_max_kb": "200", "retries": "1", "price_per_gb": "0.49", "multiplier": "4"},
+    }
+    r = c.post("/api/settings", json=form)
+    assert r.status_code == 200 and r.json().get("ok"), r.text
+    cfg = load_config(tmp_path / "config.yaml")
+    s = cfg.schedule
+    assert s.paused and s.quick_interval_min == 10 and s.times == ["00:00", "06:00", "12:00", "18:00"]
+    assert s.active_hours == "08:00-23:00" and cfg.cost.multiplier == 4
+    assert c.get("/api/map").json()["paused"] is True
+    assert c.post("/api/pause", json={"paused": False}).json()["paused"] is False
+    assert load_config(tmp_path / "config.yaml").schedule.paused is False
+
+
+def test_active_hours_overnight():
+    from datetime import datetime, timezone
+
+    from site_checker.config import Schedule
+
+    s = Schedule(active_hours="22:00-06:00", timezone="UTC")
+    assert s.is_active(datetime(2026, 1, 1, 23, 0, tzinfo=timezone.utc))
+    assert s.is_active(datetime(2026, 1, 1, 5, 0, tzinfo=timezone.utc))
+    assert not s.is_active(datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc))
+    assert not Schedule(paused=True).is_active(datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc))
