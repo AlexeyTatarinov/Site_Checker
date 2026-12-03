@@ -178,7 +178,8 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
   </div>
   <div class="actions">
     {% if role == "admin" and not demo %}<button id="pauseBtn" title="{{ _("ck_pause_label") }}"></button>{% endif %}
-    {% if role == "admin" and not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" id="runBtn" {% if running %}disabled{% endif %}>{% if running %}{{ _("checking") }}{% else %}{{ _("check_now") }}{% endif %}</button></form>{% endif %}
+    {% if role == "admin" and not demo %}<form method="post" action="/run-quick" style="margin:0"><button id="quickBtn" title="{{ _("quick_btn_hint") }}">{{ _("quick_btn") }}</button></form>{% endif %}
+    {% if role == "admin" and not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" id="runBtn" title="{{ _("check_now_hint") }}" {% if running %}disabled{% endif %}>{% if running %}{{ _("checking") }}{% else %}{{ _("check_now") }}{% endif %}</button></form>{% endif %}
     {% include "partials/langs.html" %}
     {% if role == "admin" %}
     <button id="moreBtn" title="{{ _('more') }}">{{ _("more") }} ▾</button>

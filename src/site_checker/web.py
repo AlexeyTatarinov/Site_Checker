@@ -385,6 +385,11 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             },
         )
 
+    @app.post("/run-quick")
+    def run_quick_now(request: Request):
+        manager.start_quick()
+        return RedirectResponse(request.headers.get("referer") or "/", status_code=303)
+
     @app.post("/run")
     def run_now(request: Request):
         manager.start("manual")

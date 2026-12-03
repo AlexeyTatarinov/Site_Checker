@@ -72,15 +72,22 @@ class RunManager:
         finally:
             self.running = False
 
-    def run_quick_and_alarm(self) -> None:
+    def start_quick(self) -> bool:
+        """Кнопка «Лёгкая проверка»: один круг лёгких проверок вручную, работает и на паузе, без скриншотов."""
+        if self.config().demo or self.quick_running:
+            return False
+        threading.Thread(target=self.run_quick_and_alarm, kwargs={"manual": True}, daemon=True).start()
+        return True
+
+    def run_quick_and_alarm(self, manual: bool = False) -> None:
         """Быстрая проверка всех пар; где нашлась проблема, сразу браузер со скриншотом (с лимитом частоты)."""
         cfg = self.config()
-        if cfg.demo or self.quick_running or not cfg.schedule.is_active(datetime.now().astimezone()):
+        if cfg.demo or self.quick_running or (not manual and not cfg.schedule.is_active(datetime.now().astimezone())):
             return
         self.quick_running = True
         try:
             _, bad = run_quick(cfg, self.storage, log=log.info)
-            if not cfg.schedule.alarm_enabled:
+            if manual or not cfg.schedule.alarm_enabled:
                 return
             cooldown = timedelta(minutes=cfg.schedule.alarm_cooldown_min)
             now = datetime.now().astimezone()
