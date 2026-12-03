@@ -97,3 +97,23 @@ def test_language_switch(tmp_path, monkeypatch):
     assert "Проверить сейчас" in c.get("/").text
     c.get("/lang/uk")
     assert "Перевірити зараз" in c.get("/").text
+
+
+def test_cityless_proxies_do_not_overlap(tmp_path, monkeypatch):
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
+    (tmp_path / "config.yaml").write_text("""
+proxies:
+  - {id: a, country: IN, isp: Airtel, proxy: "10.0.0.1:3128:u:p"}
+  - {id: b, country: IN, isp: Jio, proxy: "10.0.0.2:3128:u:p"}
+  - {id: c, country: IN, isp: Any, proxy: "10.0.0.3:3128:u:p", lat: 12.97, lon: 77.59}
+sites:
+  - id: s
+    mirrors: {main: [https://a.com]}
+    proxies: [a, b, c]
+""")
+    app = create_app(tmp_path / "config.yaml", tmp_path / "data", enable_scheduler=False)
+    dots = {d["id"]: d for d in TestClient(app).get("/api/map").json()["dots"]}
+    pos = {k: (d["lat"], d["lon"]) for k, d in dots.items()}
+    assert len(set(pos.values())) == 3 and pos["c"] == (12.97, 77.59)
+    assert dots["a"]["label"] == "IN / Airtel"

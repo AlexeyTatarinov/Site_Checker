@@ -708,9 +708,9 @@ function renderGraph() {
     const p = r.p;
     const n = g.append("g").attr("class", "gnode").attr("data-p", p.id);
     n.append("circle").attr("cx", xL).attr("cy", r.y).attr("r", 6).attr("fill", `var(--${p.state === "proxy" ? "proxy" : p.state})`);
-    const dup = proxies.filter(x => x.city === p.city).length > 1;
+    const dup = p.city && proxies.filter(x => x.city === p.city).length > 1;
     const t = n.append("text").attr("x", xL - 14).attr("y", r.y + 4).attr("text-anchor", "end");
-    t.append("tspan").text(p.city || p.id);
+    t.append("tspan").text(p.city || p.isp || p.id);
     if (dup) t.append("tspan").attr("class", "cnt").attr("dx", 6).text(p.id);
     if (!narrow) pillSvg(n, xL - 14 - t.node().getComputedTextLength() - 10, r.y, p.proxy_reason ? RU.proxy : RU[p.state], p.state, "end");
     n.on("mouseenter", () => focusGraph(p.id, null)).on("mouseleave", () => focusGraph())
@@ -744,7 +744,7 @@ function focusGraph(pid, sid) {
 function openLinkPop(ev, l) {
   const pop = document.getElementById("gpop");
   const d = snap.dots.find(x => x.id === l.proxy), s = snap.sites.find(x => x.id === l.site);
-  let h = `<div class="pop-head"><span class="sdot ${l.state}"></span><b>${esc(s?.label)} · ${esc(d?.city || regionName(d?.country))}</b><button class="x" onclick="this.closest('.popup').classList.remove('show')">✕</button></div>
+  let h = `<div class="pop-head"><span class="sdot ${l.state}"></span><b>${esc(s?.label)} · ${esc(d?.city || regionName(d?.country))}${d && !d.city && d.isp ? " · " + esc(d.isp) : ""}</b><button class="x" onclick="this.closest('.popup').classList.remove('show')">✕</button></div>
     <div class="pop-sub">${esc(L.proxy_word)} ${esc(l.proxy)} · ${l.state === "proxy" ? esc(L.st_proxy) : esc(fmt(L.works_n_of, { ok: l.ok, total: l.total }))}</div>`;
   h += l.problems.map(probHtml).join("") || `<div class="pop-sub">${esc(L.all_mirrors_open)}</div>`;
   pop.innerHTML = h; pop.classList.add("show");

@@ -126,11 +126,23 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
         lk["problems"].sort(key=lambda x: -SEVERITY[x["state"]])
 
     dots = []
+    # Несколько прокси одной страны без города и без координат не должны лечь в одну точку:
+    # раскладываем их по небольшому кругу вокруг центра страны.
+    loose: dict[str, list[str]] = {}
+    for p in cfg.proxies:
+        if p.lat is None and not locate("", p.city):
+            loose.setdefault(p.country.upper(), []).append(p.id)
     for p in cfg.proxies:
         plinks = [lk for lk in links.values() if lk["proxy"] == p.id]
         if not plinks:
             continue
         pos = locate(p.country, p.city, p.lat, p.lon)
+        group = loose.get(p.country.upper(), [])
+        if pos and len(group) > 1 and p.id in group:
+            import math
+
+            a = 2 * math.pi * group.index(p.id) / len(group)
+            pos = (pos[0] + 3 * math.cos(a), pos[1] + 3 * math.sin(a))
         dots.append({
             "id": p.id,
             "country": p.country.upper(),
