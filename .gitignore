@@ -9,3 +9,4 @@ data/
 .pytest_cache/
 demo/
 backup/
+tools/

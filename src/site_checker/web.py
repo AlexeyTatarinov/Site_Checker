@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -21,11 +23,13 @@ from .geo import country_info
 from .mapdata import build_map, hide_proxy_issues
 from markupsafe import Markup, escape
 
-from . import auth, i18n
+from . import auth, i18n, tunnel
 from . import settings as settings_mod
 from .geo import COUNTRIES
 from .scheduler import ConfigError, QuickScheduler, ReportWriter, RunManager, Scheduler
 from .storage import Storage
+
+log = logging.getLogger(__name__)
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
@@ -120,13 +124,29 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             return RedirectResponse("/", status_code=303)
         return render(request, "login.html", {"err": err})
 
+    limiter = auth.LoginLimiter()
+    app.state.login_limiter = limiter
+
+    def set_session(request: Request, resp, role: str) -> None:
+        # По https (туннель Cloudflare) cookie помечается secure: браузер не отправит её по http.
+        resp.set_cookie(auth.COOKIE, auth.make_token(role, data_path), max_age=auth.MAX_AGE, httponly=True,
+                        samesite="lax", secure=request.url.scheme == "https")
+
     @app.post("/login")
     def login(request: Request, username: str = Form(""), password: str = Form("")):
+        ip = auth.client_ip(request)
+        if limiter.blocked(ip):
+            log.warning("Вход заблокирован после многих ошибок: %s", ip)
+            return RedirectResponse("/login?err=2", status_code=303)
         role = auth.check_login(username, password)
         if not role:
+            limiter.fail(ip)
+            log.warning("Неверный логин или пароль с адреса %s", ip)
+            time.sleep(limiter.DELAY)  # замедляем подбор
             return RedirectResponse("/login?err=1", status_code=303)
+        limiter.success(ip)
         resp = RedirectResponse("/", status_code=303)
-        resp.set_cookie(auth.COOKIE, auth.make_token(role, data_path), max_age=auth.MAX_AGE, httponly=True, samesite="lax")
+        set_session(request, resp, role)
         return resp
 
     @app.get("/logout")
@@ -184,7 +204,10 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             "traffic": storage.traffic((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")),
             "phone_urls": [f"http://{ip}:{os.environ['SITE_CHECKER_PUBLIC_PORT']}" for ip in _lan_ips()] if os.environ.get("SITE_CHECKER_PUBLIC_PORT") else [],
             "access": {"admin_user": auth.admin_user(), "viewer_user": auth.viewer_user(),
-                       "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password())},
+                       "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password()),
+                       "admin_weak": bool(auth.admin_password()) and auth.weak_password(auth.admin_password()),
+                       "viewer_weak": bool(auth.viewer_password()) and auth.weak_password(auth.viewer_password())},
+            "share": {"on": tunnel.share_mode(), "url": tunnel.public_url()},
         })
 
     @app.post("/api/pause")
@@ -209,7 +232,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         resp = JSONResponse({"ok": True, "errors": []})
         if auth.login_required():
             # Администратор, который только что задал или сменил пароль, остаётся в системе.
-            resp.set_cookie(auth.COOKIE, auth.make_token("admin", data_path), max_age=auth.MAX_AGE, httponly=True, samesite="lax")
+            set_session(request, resp, "admin")
         return resp
 
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")

@@ -114,6 +114,14 @@ details.adv summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 
   <h2>{{ _("set_access") }}</h2>
   {% if not access.admin_set %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_access_open") }}</div>{% endif %}
   <p class="hint" style="margin:0 0 10px">{{ _("set_access_hint") }}</p>
+  {% if access.admin_weak %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_pw_weak", who=_("set_admin")) }}</div>{% endif %}
+  {% if access.viewer_weak %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_pw_weak", who=_("set_viewer")) }}</div>{% endif %}
+  {% if share.on and share.url %}<div class="msg ok" style="margin-bottom:10px">{{ _("set_share_url") }}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><input id="shareUrl" readonly value="{{ share.url }}" style="flex:1;min-width:220px;font:inherit" onclick="this.select()">
+    <button type="button" class="btn2" id="shareCopy" data-done="{{ _('set_share_copied') }}">{{ _("set_share_copy") }}</button></div>
+    <div class="hint" style="margin-top:6px">{{ _("set_share_note") }}</div></div>
+  {% elif share.on %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_share_wait") }}</div>
+  {% else %}<p class="hint" style="margin:0 0 10px">{{ _("set_share_off") }}</p>{% endif %}
   {% if phone_urls %}<div class="msg ok" style="margin-bottom:10px">{{ _("set_phone_urls") }} {% for u in phone_urls %}<b>{{ u }}</b>{% if not loop.last %}, {% endif %}{% endfor %}</div>
   {% else %}<p class="hint" style="margin:0 0 10px">{{ _("set_phone_off") }}</p>{% endif %}
   <div class="grid">
@@ -365,5 +373,16 @@ document.addEventListener("input", recalc);
 document.addEventListener("change", recalc);
 document.addEventListener("click", ev => { if (ev.target.closest(".del, .copy, #addProxy, #addSite")) setTimeout(recalc, 0); });
 recalc();
+// Копировать публичную ссылку (start-share.bat)
+(function(){
+  const b = document.getElementById('shareCopy'), inp = document.getElementById('shareUrl');
+  if (!b || !inp) return;
+  b.addEventListener('click', async () => {
+    const label = b.textContent;
+    try { await navigator.clipboard.writeText(inp.value); }
+    catch (e) { inp.select(); document.execCommand('copy'); }
+    b.textContent = b.dataset.done; setTimeout(() => { b.textContent = label; }, 1500);
+  });
+})();
 </script>
 {% endblock %}

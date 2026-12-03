@@ -187,9 +187,12 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
   .tb-hint, .title small { display: none; } .tb-label { font-size: 15px; min-width: 0; }
   .dropdown { width: calc(100vw - 32px); }
 }
+/* Зритель видит только язык, карту, выбор региона и карточки точек. */
+body.viewer .status, body.viewer .timebar, body.viewer .graphcard, body.viewer .viewer-hide { display: none !important; }
+body.viewer .stage { height: calc(100vh - 60px); height: calc(100dvh - 60px); }
 </style>
 </head>
-<body>
+<body class="{{ "viewer" if role != "admin" else "" }}">
 <div class="bar">
   <div class="title"><span class="live" id="liveDot"></span><span class="brand">BraveRave</span> <small id="subtitle">{{ _("brand_tagline") }}</small></div>
   <div class="status">
@@ -506,7 +509,7 @@ function proxyCard(d, closable) {
   return h;
 }
 function probHtml(p) {
-  return `<div class="prob"><div class="m">${esc(p.mirror)} · ${esc(L[p.role_code] || p.role)} · ${esc(tm(p.ts))}${p.quick ? " · " + esc(L.quick_check) : ""}</div>
+  return `<div class="prob"><div class="m">${esc(p.mirror)} · ${esc(L[p.role_code] || p.role)} · ${esc(tm(p.ts))}${p.quick && ROLE === "admin" ? " · " + esc(L.quick_check) : ""}</div>
     <div class="r"><span class="pill ${p.state}">${esc(statusName(p.status))}</span> ${esc(p.reason)}</div>
     ${p.shot ? `<a href="${ROLE === "admin" ? "/result/" + p.shot_id : "/shot/" + encodeURI(p.shot)}" target="_blank" title="${esc(L.what_user_sees)}"><img loading="lazy" src="/shot/${encodeURI(p.shot)}" alt="${esc(L.screenshot)}"></a>` : ROLE === "admin" ? `<a href="/result/${p.result_id}" target="_blank">${esc(L.more_details)}</a>` : ""}</div>`;
 }

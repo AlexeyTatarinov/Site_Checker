@@ -106,3 +106,69 @@ def viewer_allowed(path: str, method: str) -> bool:
     if method not in ("GET", "HEAD"):
         return path in ("/login", "/logout")
     return path in VIEWER_PATHS or path.startswith(VIEWER_PREFIXES)
+
+
+def weak_password(pw: str) -> bool:
+    """Слишком простой пароль для показа в интернете: короче 8 символов, одни цифры или 1-2 разных символа."""
+    pw = pw or ""
+    return len(pw) < 8 or pw.isdigit() or len(set(pw)) <= 2
+
+
+class LoginLimiter:
+    """Защита от перебора паролей.
+
+    С одного адреса: после MAX_FAILS ошибок за WINDOW секунд вход блокируется на BLOCK секунд.
+    Со всех адресов вместе: после GLOBAL_FAILS ошибок за WINDOW вход закрыт для всех на BLOCK
+    (на случай перебора с множества адресов). Удачный вход сбрасывает счётчик адреса.
+    """
+
+    MAX_FAILS = 5
+    GLOBAL_FAILS = 50
+    WINDOW = 10 * 60
+    BLOCK = 15 * 60
+    DELAY = 1.0  # пауза после неверного пароля, секунды
+
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._fails: dict[str, list[float]] = {}
+        self._all: list[float] = []
+        self._blocked: dict[str, float] = {}
+
+    def blocked(self, ip: str, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        with self._lock:
+            return self._blocked.get(ip, 0) > now or self._blocked.get("*", 0) > now
+
+    def fail(self, ip: str, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        with self._lock:
+            lst = [t for t in self._fails.get(ip, []) if t > now - self.WINDOW] + [now]
+            self._fails[ip] = lst
+            self._all = [t for t in self._all if t > now - self.WINDOW] + [now]
+            if len(lst) >= self.MAX_FAILS:
+                self._blocked[ip] = now + self.BLOCK
+                self._fails[ip] = []
+            if len(self._all) >= self.GLOBAL_FAILS:
+                self._blocked["*"] = now + self.BLOCK
+                self._all = []
+            if len(self._fails) > 10_000:  # не даём словарю расти бесконечно
+                self._fails = {k: v for k, v in self._fails.items() if v and v[-1] > now - self.WINDOW}
+
+    def success(self, ip: str) -> None:
+        with self._lock:
+            self._fails.pop(ip, None)
+
+
+def client_ip(request) -> str:
+    """Адрес посетителя. За туннелем Cloudflare подключение идёт с 127.0.0.1, настоящий адрес в CF-Connecting-IP."""
+    host = request.client.host if request.client else ""
+    if host in ("127.0.0.1", "::1"):
+        cf = request.headers.get("cf-connecting-ip")
+        if cf:
+            return cf.strip()
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            return fwd.split(",")[0].strip()
+    return host or "?"

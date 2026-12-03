@@ -3,6 +3,7 @@
     site-checker validate            проверить конфиг
     site-checker run                 один прогон сейчас, результат в базу и в консоль
     site-checker serve               дашборд + проверки по расписанию
+    site-checker serve --share       то же + временная публичная ссылка через Cloudflare (start-share.bat)
 """
 
 from __future__ import annotations
@@ -39,6 +40,29 @@ def lan_ips() -> list[str]:
     return ips
 
 
+def share_ready() -> bool:
+    """Перед публичной ссылкой: оба пароля заданы. Простые пароли не запрещаем, но громко предупреждаем."""
+    from . import auth
+
+    missing = []
+    if not auth.admin_password():
+        missing.append("администратора")
+    if not auth.viewer_password():
+        missing.append("зрителя")
+    if missing:
+        print(f"\n  Публичную ссылку можно открыть только с паролями. Не задан пароль {' и '.join(missing)}.\n"
+              "  Запустите обычный start.bat, задайте пароли в Настройки -> «Доступ», нажмите «Сохранить»,\n"
+              "  закройте окно и снова запустите start-share.bat.\n")
+        return False
+    if auth.weak_password(auth.admin_password()):
+        print("\n  ВНИМАНИЕ: пароль администратора слишком простой. По ссылке его смогут подобрать.\n"
+              "  Лучше сменить его (Настройки -> «Доступ»): от 8 символов, буквы и цифры.")
+    if auth.weak_password(auth.viewer_password()):
+        print("\n  ВНИМАНИЕ: пароль зрителя слишком простой (например, 1111).\n"
+              "  Зритель видит только карту, но лучше задать пароль от 8 символов из букв и цифр.")
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="site-checker", description="Проверка доступности зеркал через гео-прокси")
     ap.add_argument("--config", default=os.environ.get("SITE_CHECKER_CONFIG", "config.yaml"))
@@ -52,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     srv.add_argument("--host", default=os.environ.get("SITE_CHECKER_HOST", "127.0.0.1"))
     srv.add_argument("--port", type=int, default=int(os.environ.get("SITE_CHECKER_PORT", "8000")))
     srv.add_argument("--no-schedule", action="store_true", help="не запускать проверки по расписанию")
+    srv.add_argument("--share", action="store_true", help="временная публичная https-ссылка через Cloudflare (для показа)")
     dm = sub.add_parser("demo", help="дашборд на выдуманных данных (без прокси)")
     dm.add_argument("--dir", default="demo", help="куда положить демо-данные")
     dm.add_argument("--port", type=int, default=8000)
@@ -117,19 +142,34 @@ def main(argv: list[str] | None = None) -> int:
         from .config import load_dotenv
 
         load_dotenv(Path(args.config).parent / ".env")
+        from . import tunnel
+
+        share = args.share or tunnel.env_flag()
+        if share:
+            args.host = "127.0.0.1"  # наружу смотрит только туннель, в Wi-Fi сеть программа не открывается
+            if not share_ready():
+                return 2
         public = args.host not in ("127.0.0.1", "localhost")
         if public and not auth.login_required():
             print("\n  Открыть программу для телефона можно только с паролем администратора.\n"
                   "  Задайте его: Настройки -> «Доступ», затем снова запустите start-phone.bat.\n")
             return 2
         app = create_app(args.config, args.data, enable_scheduler=not args.no_schedule)
+        if share:
+            try:
+                tunnel.start(args.port, Path(args.config).resolve().parent / "tools")
+            except Exception as e:  # noqa: BLE001
+                print(f"\n  Не удалось запустить туннель Cloudflare: {e}\n  Пришлите скриншот этого окна.\n")
+                return 3
         os.environ["SITE_CHECKER_PUBLIC_PORT"] = str(args.port) if public else ""
         print(f"Дашборд на этом компьютере: http://127.0.0.1:{args.port}")
         if public:
             for ip in lan_ips():
                 print(f"  С телефона в той же Wi-Fi сети: http://{ip}:{args.port}")
             print("  Если Windows спросит про брандмауэр: отметьте «Частные сети» и нажмите «Разрешить доступ».")
-        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+        # За туннелем: адрес посетителя и https берутся из заголовков X-Forwarded-*, но только от 127.0.0.1.
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info",
+                    proxy_headers=True, forwarded_allow_ips="127.0.0.1")
         return 0
     return 1
 

@@ -7,7 +7,7 @@
     {% include "partials/langs.html" %}
   </div>
   <form method="post" action="/login" class="card" style="display:flex;flex-direction:column;gap:12px">
-    {% if err %}<div class="badge bad" style="border-radius:8px;padding:8px 10px">{{ _("login_wrong") }}</div>{% endif %}
+    {% if err %}<div class="badge bad" style="border-radius:8px;padding:8px 10px">{{ _("login_blocked") if err == 2 else _("login_wrong") }}</div>{% endif %}
     <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)">{{ _("login_user") }}
       <input name="username" autocomplete="username" required autofocus style="font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px"></label>
     <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)">{{ _("login_password") }}
