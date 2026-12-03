@@ -6,7 +6,8 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - ./config.yaml:/app/config.yaml:ro
+      - ./config.yaml:/app/config.yaml   # не :ro: страница «Настройки» сохраняет сюда
+      - ./.env:/app/.env                 # пароли, прокси и токен Telegram, которые меняются со страницы
       - ./data:/app/data
     ports:
       - "8000:8000"

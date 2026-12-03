@@ -34,6 +34,16 @@ def next_run_time(now: datetime, schedule: Schedule) -> datetime:
     raise ValueError("пустое расписание")
 
 
+def _alerts(cfg: Config, storage: Storage) -> None:
+    """Оповещения (Telegram, пуши) после круга проверок. Выключены по умолчанию; их сбой не мешает проверкам."""
+    try:
+        from .alerts import process
+
+        process(cfg, storage)
+    except Exception:  # noqa: BLE001
+        log.exception("оповещения упали")
+
+
 class RunManager:
     """Следит, чтобы одновременно шёл только один прогон. Конфиг перечитывается перед каждым прогоном."""
 
@@ -66,6 +76,7 @@ class RunManager:
             cfg = self.config()
             run_all(cfg, self.storage, trigger=trigger, log=log.info)
             self.last_error = None
+            _alerts(cfg, self.storage)
         except Exception as e:  # noqa: BLE001
             self.last_error = f"{type(e).__name__}: {e}"
             log.exception("прогон упал")
@@ -94,6 +105,7 @@ class RunManager:
             except Exception:  # noqa: BLE001
                 log.exception("проверка предупреждений о прокси упала")
             if manual or not cfg.schedule.alarm_enabled:
+                _alerts(cfg, self.storage)
                 return
             cooldown = timedelta(minutes=cfg.schedule.alarm_cooldown_min)
             now = datetime.now().astimezone()
@@ -106,6 +118,7 @@ class RunManager:
                     continue
                 alarm_jobs.append(job)
             if not alarm_jobs:
+                _alerts(cfg, self.storage)
                 return
             with self._lock:
                 if self.running:
@@ -117,6 +130,7 @@ class RunManager:
                 run_all(cfg, self.storage, trigger="alarm", log=log.info, jobs=alarm_jobs, kind="alarm")
             finally:
                 self.running = False
+            _alerts(cfg, self.storage)
         except Exception:  # noqa: BLE001
             log.exception("быстрая проверка упала")
         finally:

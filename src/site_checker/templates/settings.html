@@ -132,6 +132,55 @@ details.adv summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 
   </div>
 </div>
 
+<div class="card" id="alertsCard">
+  <h2>{{ _("al_title") }}</h2>
+  <p class="hint" style="margin:0 0 10px">{{ _("al_intro") }}</p>
+  <label class="row" style="font-weight:600"><input type="checkbox" id="alOn" {% if alerts.enabled %}checked{% endif %}> {{ _("al_enabled") }}</label>
+  {% if not alerts.enabled %}<p class="hint">{{ _("al_off_note") }}</p>{% endif %}
+  <div class="ckgrid">
+    <div class="ckrow"><div class="ckname">{{ _("al_confirm") }}</div>
+      <div class="ckctl"><select id="alConfirm">{% for n in [1, 2, 3, 4, 5] %}<option value="{{ n }}" {% if alerts.confirm_checks == n %}selected{% endif %}>{{ n }}</option>{% endfor %}</select> {{ _("al_confirm_unit") }}</div><div></div></div>
+    <div class="ckrow"><div class="ckname">{{ _("al_lang") }}</div>
+      <div class="ckctl"><select id="alLang">{% for code, name in langs.items() %}<option value="{{ code }}" {% if alerts.lang == code %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div><div></div></div>
+  </div>
+  <div class="chk" style="margin:6px 0 10px;flex-direction:column">
+    <label><input type="checkbox" id="alRecovery" {% if alerts.recovery %}checked{% endif %}> {{ _("al_recovery") }}</label>
+    <label><input type="checkbox" id="alBackup" {% if alerts.backup_mirrors %}checked{% endif %}> {{ _("al_backup") }}</label>
+    <label><input type="checkbox" id="alPartial" {% if alerts.partial %}checked{% endif %}> {{ _("al_partial") }}</label>
+  </div>
+  <label class="f" style="max-width:520px">{{ _("al_link") }}<input id="alLink" value="{{ alerts.link }}" placeholder="https://braverave.example.com" autocomplete="off"></label>
+
+  <div class="item" style="margin-top:14px">
+    <h3>{{ _("al_tg") }}</h3>
+    <label class="row"><input type="checkbox" id="tgOn" {% if alerts.telegram.enabled %}checked{% endif %}> {{ _("al_tg_on") }}</label>
+    <p class="hint">{{ _("al_tg_help") }}</p>
+    <div class="grid" style="margin-top:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+      <label class="f">{{ _("al_tg_token") }}<input id="tgToken" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{ _('al_tg_token_set') if alerts.token_set else '123456789:AA…' }}"></label>
+      <label class="f">{{ _("al_tg_chat") }}<input id="tgChat" value="{{ alerts.telegram.chat_id }}" placeholder="-100… / @channel" autocomplete="off"></label>
+    </div>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap">
+      <button type="button" class="btn2" id="tgFind">{{ _("al_tg_find") }}</button>
+      <button type="button" class="btn2" id="tgTest">{{ _("al_test") }}</button>
+      <span class="muted" id="tgStatus"></span>
+    </div>
+    <div class="chk" id="tgChats" style="margin-top:8px"></div>
+  </div>
+
+  <div class="item">
+    <h3>{{ _("al_push") }}</h3>
+    <label class="row"><input type="checkbox" id="pushOn" {% if alerts.push.enabled %}checked{% endif %}> {{ _("al_push_on") }}</label>
+    <label class="row" style="margin-top:6px"><input type="checkbox" id="pushAdmin" {% if alerts.push.admin_proxy_warnings %}checked{% endif %}> {{ _("al_push_admin") }}</label>
+    <p class="hint">{{ _("al_push_help") }}</p>
+    {% if not alerts.push_lib %}<div class="msg partial" style="margin:8px 0 0">{{ _("al_push_lib") }}</div>{% endif %}
+    <p class="hint">{{ _("al_push_subs", n=(alerts.subs.values() | sum)) }}</p>
+  </div>
+
+  <div class="row" style="margin-top:4px"><button type="button" id="alSave">{{ _("al_save") }}</button><span class="muted" id="alStatus"></span></div>
+  {% if alerts.log %}<details class="adv" style="margin-top:10px"><summary>{{ _("al_log") }}</summary>
+    <div class="scroll"><table style="margin-top:6px">{% for e in alerts.log %}<tr><td><time data-ts="{{ e.ts }}">{{ e.ts }}</time></td><td>{{ e.kind }}</td><td class="reason">{{ e.text }}</td><td class="reason muted">{{ e.channels }}</td></tr>{% endfor %}</table></div>
+  </details>{% endif %}
+</div>
+
 <div class="card">
   <h2>{{ _("set_traffic") }}</h2>
   {% if traffic.quick and not traffic.measured %}<p style="margin:0">{{ _("set_traffic_none", quick=traffic.quick) }}</p>
@@ -382,6 +431,46 @@ recalc();
     try { await navigator.clipboard.writeText(inp.value); }
     catch (e) { inp.select(); document.execCommand('copy'); }
     b.textContent = b.dataset.done; setTimeout(() => { b.textContent = label; }, 1500);
+  });
+})();
+// ---------- оповещения ----------
+(function(){
+  const $a = (s) => document.querySelector(s);
+  const AT = { saved: {{ _("al_saved") | tojson }}, none: {{ _("al_tg_find_none") | tojson }}, err: {{ _("set_server_err") | tojson }} };
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return r.json().catch(() => ({ ok: false, error: AT.err }));
+  }
+  const say = (el, txt, bad) => { el.textContent = txt || ""; el.style.color = bad ? "var(--bad)" : ""; };
+  $a("#alSave").addEventListener("click", async () => {
+    const body = {
+      enabled: $a("#alOn").checked, confirm_checks: +$a("#alConfirm").value, lang: $a("#alLang").value,
+      recovery: $a("#alRecovery").checked, backup_mirrors: $a("#alBackup").checked, partial: $a("#alPartial").checked,
+      link: $a("#alLink").value,
+      telegram: { enabled: $a("#tgOn").checked, token: $a("#tgToken").value, chat_id: $a("#tgChat").value },
+      push: { enabled: $a("#pushOn").checked, admin_proxy_warnings: $a("#pushAdmin").checked },
+    };
+    const j = await post("/api/alerts", body);
+    if (j.ok) { say($a("#alStatus"), AT.saved); setTimeout(() => location.reload(), 700); }
+    else say($a("#alStatus"), (j.errors || [j.error || AT.err]).join(" "), true);
+  });
+  $a("#tgTest").addEventListener("click", async () => {
+    say($a("#tgStatus"), "…");
+    const j = await post("/api/alerts/test", { channel: "telegram", token: $a("#tgToken").value, chat_id: $a("#tgChat").value });
+    say($a("#tgStatus"), j.ok ? "✓ " + (j.info || "") : j.error, !j.ok);
+  });
+  $a("#tgFind").addEventListener("click", async () => {
+    say($a("#tgStatus"), "…");
+    const box = $a("#tgChats"); box.replaceChildren();
+    const j = await post("/api/alerts/telegram-chats", { token: $a("#tgToken").value });
+    if (!j.ok) return say($a("#tgStatus"), j.error, true);
+    say($a("#tgStatus"), j.chats.length ? "" : AT.none);
+    for (const c of j.chats) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "btn2";
+      b.textContent = (c.title || c.id) + " · " + c.id;
+      b.addEventListener("click", () => { $a("#tgChat").value = c.id; });
+      box.append(b);
+    }
   });
 })();
 </script>

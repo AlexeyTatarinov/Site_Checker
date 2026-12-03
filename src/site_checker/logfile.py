@@ -18,7 +18,7 @@ LOG_NAME = "braverave.log"
 def _secrets() -> list[str]:
     out = []
     for k, v in os.environ.items():
-        if not v or not (k.startswith("PROXY") or k.endswith("PASSWORD")):
+        if not v or not (k.startswith("PROXY") or k.endswith(("PASSWORD", "TOKEN"))):
             continue
         out.append(v)
         m = re.match(r"^(?:\w+://)?(?:[^:@]+:([^@]+)@|[^:]+:\d+:[^:]+:(.+)$)", v)

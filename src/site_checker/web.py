@@ -166,7 +166,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     async def _route(request: Request, call_next):
         path = request.url.path
-        if path in ("/login", "/healthz") or path.startswith(("/static/", "/lang/")):
+        if path in ("/login", "/healthz", "/manifest.webmanifest", "/sw.js") or path.startswith(("/static/", "/lang/")):
             return await call_next(request)
         role = request.state.role
         if role is None:
@@ -294,6 +294,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                        "admin_weak": bool(auth.admin_password()) and auth.weak_password(auth.admin_password(), auth.admin_user()),
                        "viewer_weak": bool(auth.viewer_password()) and auth.weak_password(auth.viewer_password(), auth.viewer_user())},
             "share": {"on": tunnel.share_mode(), "url": tunnel.public_url()},
+            "alerts": alerts_form(raw),
         })
 
     async def json_body(request: Request) -> dict:
@@ -334,6 +335,163 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             # Администратор, который только что задал или сменил пароль, остаётся в системе.
             set_session(request, resp, "admin")
         return resp
+
+    # ---------------- оповещения: Telegram и пуши (PWA) ----------------
+    def push_on(cfg) -> bool:
+        from . import webpush
+
+        return bool(cfg.alerts.enabled and cfg.alerts.push.enabled and not cfg.demo and webpush.available())
+
+    def alerts_form(raw: dict) -> dict:
+        from . import telegram, webpush
+        from .config import Alerts
+
+        try:
+            a = Alerts.model_validate(raw.get("alerts") or {})
+        except Exception:  # noqa: BLE001
+            a = Alerts()
+        return {**a.model_dump(), "token_set": bool(telegram.token()), "push_lib": webpush.available(),
+                "subs": storage.count_push_subs(), "log": storage.alert_log(10)}
+
+    @app.post("/api/alerts")
+    async def alerts_save(request: Request):
+        """Сохранить раздел «Оповещения»: config.yaml (alerts:) и токен бота в .env."""
+        from . import telegram
+        from .config import Alerts
+
+        body = await json_body(request)
+        raw, err = settings_mod.load_raw(config_path)
+        if err:
+            return JSONResponse({"ok": False, "errors": [err]})
+        old = raw.get("alerts") or {}
+        tg, push = body.get("telegram") or {}, body.get("push") or {}
+        new = {
+            "enabled": bool(body.get("enabled")),
+            "confirm_checks": body.get("confirm_checks", old.get("confirm_checks", 2)),
+            "partial": bool(body.get("partial")), "backup_mirrors": bool(body.get("backup_mirrors")),
+            "recovery": bool(body.get("recovery")), "lang": i18n.norm(body.get("lang") or "ru"),
+            "link": str(body.get("link") or "").strip(),
+            "telegram": {"enabled": bool(tg.get("enabled")), "chat_id": str(tg.get("chat_id") or "").strip(),
+                         "proxy": str(tg.get("proxy") or (old.get("telegram") or {}).get("proxy") or "").strip()},
+            "push": {"enabled": bool(push.get("enabled")), "subject": str(push.get("subject") or "").strip(),
+                     "admin_proxy_warnings": bool(push.get("admin_proxy_warnings"))},
+        }
+        if new["link"] and not new["link"].startswith(("https://", "http://")):
+            return JSONResponse({"ok": False, "errors": ["Ссылка на дашборд должна начинаться с https:// / Link must start with https://"]})
+        if not new["push"]["subject"] and request.url.scheme == "https" and request.url.hostname not in ("localhost", "127.0.0.1"):
+            if not tunnel.public_url():  # у временной ссылки Cloudflare адрес меняется, её не запоминаем
+                new["push"]["subject"] = f"https://{request.url.netloc}"
+        try:
+            Alerts.model_validate(new)
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse({"ok": False, "errors": [f"Оповещения: {e}"]})
+        token = str(tg.get("token") or "").strip()
+        if token:
+            if len(token) > 200 or not all(c.isalnum() or c in ":_-" for c in token):
+                return JSONResponse({"ok": False, "errors": ["Токен бота выглядит неверно / Bot token looks wrong"]})
+            settings_mod.write_env(config_path.parent / ".env", {telegram.ENV: token})
+        if new["telegram"]["enabled"] and not (telegram.token() and new["telegram"]["chat_id"]):
+            return JSONResponse({"ok": False, "errors": ["Для Telegram нужны токен бота и ID канала / Telegram needs a bot token and a channel ID"]})
+        raw["alerts"] = new
+        settings_mod._write_config(config_path, raw)
+        return {"ok": True, "errors": []}
+
+    @app.post("/api/alerts/test")
+    async def alerts_test(request: Request):
+        """Тестовое сообщение в выбранный канал (по сохранённым настройкам или по введённым сейчас)."""
+        from . import alerts as alerts_mod, telegram, webpush
+
+        body = await json_body(request)
+        cfg = manager.config()
+        msgs = alerts_mod.test_message(cfg)
+        if body.get("channel") == "telegram":
+            tok = str(body.get("token") or "").strip() or telegram.token()
+            chat = str(body.get("chat_id") or "").strip() or cfg.alerts.telegram.chat_id
+            try:
+                await asyncio.to_thread(telegram.send, chat, alerts_mod.telegram_text(msgs, cfg), tok, cfg.alerts.telegram.proxy)
+                name = await asyncio.to_thread(telegram.bot_name, tok, cfg.alerts.telegram.proxy)
+            except telegram.TelegramError as e:
+                return {"ok": False, "error": str(e)}
+            storage.add_alert_log("test", msgs[0]["title"], "telegram: ok")
+            return {"ok": True, "info": name}
+        if not webpush.available():
+            return {"ok": False, "error": "нет библиотеки cryptography: pip install cryptography"}
+        only_me = str(body.get("endpoint") or "")
+        subs = [x for x in storage.push_subs() if not only_me or x["endpoint"] == only_me]
+        if not subs:
+            return {"ok": False, "error": "нет подписок: нажмите колокольчик на карте и разрешите уведомления"}
+        ok, fail = await asyncio.to_thread(alerts_mod.push_all, cfg, storage, msgs, None, subs)
+        storage.add_alert_log("test", msgs[0]["title"], f"push: {ok} ok, {fail} ошибок")
+        return {"ok": ok > 0, "info": f"{ok}/{ok + fail}", "error": "" if ok else "пуш-сервис не принял сообщение"}
+
+    @app.post("/api/alerts/telegram-chats")
+    async def alerts_chats(request: Request):
+        """Найти ID канала: каналы и группы, куда недавно добавили бота."""
+        from . import telegram
+
+        body = await json_body(request)
+        tok = str(body.get("token") or "").strip() or telegram.token()
+        try:
+            cfg = manager.config()
+            proxy = cfg.alerts.telegram.proxy
+        except ConfigError:
+            proxy = ""
+        try:
+            chats = await asyncio.to_thread(telegram.find_chats, tok, proxy)
+        except telegram.TelegramError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "chats": chats}
+
+    @app.get("/api/push/key")
+    def push_key():
+        from . import webpush
+
+        cfg = manager.config()
+        if not push_on(cfg):
+            return JSONResponse({"error": "push is off"}, status_code=404)
+        return {"key": webpush.public_key(storage.data_dir)}
+
+    @app.post("/api/push/subscribe")
+    async def push_subscribe(request: Request):
+        from . import webpush
+
+        body = await json_body(request)
+        if not push_on(manager.config()):
+            return JSONResponse({"error": "push is off"}, status_code=404)
+        sub = body.get("subscription") or {}
+        keys = sub.get("keys") or {}
+        endpoint, p256dh, auth_key = str(sub.get("endpoint") or ""), str(keys.get("p256dh") or ""), str(keys.get("auth") or "")
+        if not webpush.allowed_endpoint(endpoint) or not (40 <= len(p256dh) <= 120) or not (10 <= len(auth_key) <= 60):
+            return JSONResponse({"error": "bad subscription"}, status_code=400)
+        if sum(storage.count_push_subs().values()) >= 500:
+            return JSONResponse({"error": "too many subscriptions"}, status_code=429)
+        storage.add_push_sub(endpoint, p256dh, auth_key, request.state.role, request.state.lang,
+                             request.headers.get("user-agent") or "")
+        return {"ok": True}
+
+    @app.post("/api/push/unsubscribe")
+    async def push_unsubscribe(request: Request):
+        body = await json_body(request)
+        storage.remove_push_sub(str(body.get("endpoint") or ""))
+        return {"ok": True}
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        """Описание приложения: на телефоне «Установить» / «На экран Домой» открывает карту как отдельное приложение."""
+        data = {
+            "name": "BraveRave", "short_name": "BraveRave", "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#0b0e14", "theme_color": "#0b0e14",
+            "description": "Site availability by region",
+            "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                      {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                      {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+        }
+        return Response(json.dumps(data), media_type="application/manifest+json")
+
+    @app.get("/sw.js")
+    def service_worker():
+        return FileResponse(Path(__file__).parent / "static" / "sw.js", media_type="text/javascript",
+                            headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
 
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
@@ -381,7 +539,8 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     def map_page(request: Request):
         cfg = manager.config()
         tz = ZoneInfo(cfg.schedule.timezone)
-        return render(request, "map.html", {**common(cfg, tz), "js_l": i18n.table(request.state.lang)})
+        return render(request, "map.html", {**common(cfg, tz), "js_l": i18n.table(request.state.lang),
+                                            "push_on": push_on(cfg)})
 
     @app.get("/api/map")
     def api_map(request: Request, at: str | None = None):

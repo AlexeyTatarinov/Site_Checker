@@ -44,6 +44,33 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE INDEX IF NOT EXISTS ix_results_key ON results(site_id, mirror, page, proxy_id, id);
 CREATE INDEX IF NOT EXISTS ix_results_run ON results(run_id);
+-- Оповещения: состояние каждой пары «сайт × зеркало × страница × прокси» для подсчёта сбоев подряд.
+CREATE TABLE IF NOT EXISTS alert_pairs (
+    key TEXT PRIMARY KEY,
+    last_rid INTEGER,                 -- последний учтённый результат (новые считаем только один раз)
+    bad_streak INTEGER DEFAULT 0,
+    bad_since TEXT,                   -- время первого сбоя в текущей серии
+    alerted INTEGER DEFAULT 0,        -- 1 = о падении уже сообщили, ждём восстановления
+    state TEXT,
+    reason TEXT
+);
+CREATE TABLE IF NOT EXISTS alert_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,               -- down | up | test | proxy
+    text TEXT,
+    channels TEXT                     -- куда ушло и с каким итогом
+);
+-- Подписки на пуш-уведомления (браузер / установленное приложение).
+CREATE TABLE IF NOT EXISTS push_subs (
+    endpoint TEXT PRIMARY KEY,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    role TEXT NOT NULL,
+    lang TEXT,
+    ua TEXT,
+    created TEXT NOT NULL
+);
 """
 
 
@@ -258,3 +285,51 @@ class Storage:
     def run_results(self, run_id: int) -> list[dict]:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM results WHERE run_id=? ORDER BY id", (run_id,))]
+
+    # --- оповещения ---
+    def alert_pairs(self) -> dict[str, dict]:
+        with self._conn() as c:
+            return {r["key"]: dict(r) for r in c.execute("SELECT * FROM alert_pairs")}
+
+    def save_alert_pairs(self, rows: list[dict]) -> None:
+        if not rows:
+            return
+        with self._lock, self._conn() as c:
+            c.executemany(
+                """INSERT OR REPLACE INTO alert_pairs(key, last_rid, bad_streak, bad_since, alerted, state, reason)
+                   VALUES (:key, :last_rid, :bad_streak, :bad_since, :alerted, :state, :reason)""", rows)
+
+    def add_alert_log(self, kind: str, text: str, channels: str = "") -> int:
+        with self._lock, self._conn() as c:
+            cur = c.execute("INSERT INTO alert_log(ts, kind, text, channels) VALUES (?,?,?,?)", (_now(), kind, text, channels))
+            c.execute("DELETE FROM alert_log WHERE id < ?", (int(cur.lastrowid) - 1000,))
+            return int(cur.lastrowid)
+
+    def set_alert_channels(self, log_id: int, channels: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("UPDATE alert_log SET channels=? WHERE id=?", (channels, log_id))
+
+    def alert_log(self, n: int = 20) -> list[dict]:
+        with self._conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM alert_log ORDER BY id DESC LIMIT ?", (n,))]
+
+    def push_subs(self, role: str | None = None) -> list[dict]:
+        with self._conn() as c:
+            if role:
+                rows = c.execute("SELECT * FROM push_subs WHERE role=?", (role,))
+            else:
+                rows = c.execute("SELECT * FROM push_subs")
+            return [dict(r) for r in rows]
+
+    def add_push_sub(self, endpoint: str, p256dh: str, auth: str, role: str, lang: str = "", ua: str = "") -> None:
+        with self._lock, self._conn() as c:
+            c.execute("""INSERT OR REPLACE INTO push_subs(endpoint, p256dh, auth, role, lang, ua, created)
+                         VALUES (?,?,?,?,?,?,?)""", (endpoint, p256dh, auth, role, lang, ua[:200], _now()))
+
+    def remove_push_sub(self, endpoint: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("DELETE FROM push_subs WHERE endpoint=?", (endpoint,))
+
+    def count_push_subs(self) -> dict[str, int]:
+        with self._conn() as c:
+            return {r["role"]: r["n"] for r in c.execute("SELECT role, COUNT(*) AS n FROM push_subs GROUP BY role")}
