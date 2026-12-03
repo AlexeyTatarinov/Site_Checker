@@ -80,6 +80,19 @@ def _check_geo_once(proxy: Proxy, timeout_s: float, geo_url: str) -> GeoResult:
     return res
 
 
+# Контрольный запрос: крошечный ответ (204 без тела), чтобы проверить, что прокси сейчас вообще работает.
+CONTROL_URL = "http://www.gstatic.com/generate_204"
+
+
+def control_check(proxy: Proxy, timeout_s: float) -> tuple[bool, str]:
+    try:
+        with _client(proxy, timeout_s) as c:
+            r = c.get(CONTROL_URL)
+        return r.status_code in (200, 204), f"HTTP {r.status_code}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {str(e)[:120]}"
+
+
 def check_http(url: str, proxy: Proxy, timeout_s: float) -> HttpResult:
     t0 = time.monotonic()
     try:

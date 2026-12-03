@@ -51,6 +51,9 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+HOLD_HOURS = 3  # сколько часов держим последний подтверждённый результат, пока прокси сбоит
+
+
 class Storage:
     def __init__(self, data_dir: str | Path):
         self.data_dir = Path(data_dir)
@@ -118,7 +121,8 @@ class Storage:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (n,))]
 
-    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick"), at: str | None = None) -> list[dict]:
+    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick"), at: str | None = None,
+                       conclusive: bool = False) -> list[dict]:
         """Последний результат заданных видов для каждой комбинации сайт × зеркало × страница × прокси.
 
         at: ISO-время в UTC; тогда берётся состояние на этот момент (для машины времени).
@@ -128,6 +132,8 @@ class Storage:
         if at:
             cond = " AND ts <= ?"
             args.append(at)
+        if conclusive:
+            cond += " AND status != 'Inconclusive'"
         with self._conn() as c:
             rows = c.execute(
                 f"""SELECT r.* FROM results r
@@ -200,6 +206,17 @@ class Storage:
             f = full.get(k)
             if f is None or (q["id"] > f["id"] and q["status"] != "Accessible"):
                 out[k] = q
+        # Если последняя проверка не удалась из-за прокси, показываем последний подтверждённый результат
+        # (не старше HOLD_HOURS), а сбой прокси прикладываем пометкой для администратора.
+        stale = [k for k, r in out.items() if r["status"] == "Inconclusive"]
+        if stale:
+            good = {key(r): r for r in self.latest_results(("full", "alarm", "quick"), at, conclusive=True)}
+            from datetime import datetime, timedelta
+
+            for k in stale:
+                g = good.get(k)
+                if g and datetime.fromisoformat(out[k]["ts"]) - datetime.fromisoformat(g["ts"]) <= timedelta(hours=HOLD_HOURS):
+                    out[k] = {**g, "_proxy_note": out[k]["reasons"], "_proxy_ts": out[k]["ts"]}
         return out
 
     def last_browser_check_ts(self, site_id: str, mirror: str, page: str, proxy_id: str) -> str | None:

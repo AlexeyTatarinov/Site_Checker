@@ -82,4 +82,4 @@ PROXY_ISSUE_PREFIXES = ("проблема с прокси", "гео не сов�
 
 def is_proxy_issue(r: dict) -> bool:
     """Сбой прокси или неверное гео: это не проблема сайта, показываем отдельно."""
-    return r["status"] == "Inconclusive" and (r.get("reasons") or "").startswith(PROXY_ISSUE_PREFIXES)
+    return r["status"] == "Inconclusive"  # «не ясно» никогда не считаем падением сайта

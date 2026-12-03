@@ -467,7 +467,7 @@ function proxyCard(d, closable) {
       const link = ROLE === "admin" ? ((m.shot_id || m.result_id) ? "/result/" + (m.shot_id || m.result_id) : null) : (m.shot ? "/shot/" + encodeURI(m.shot) : null);
       h += `<div class="mrow ${m.state}"><span class="ic ${m.state}">${ICON[m.state] || "?"}</span>
         <span class="host" title="${esc(m.mirror)}">${esc(m.host)}${m.role_code === "backup" ? `<small>${esc(L.backup)}</small>` : ""}${m.page ? `<small>${esc(m.page)}</small>` : ""}</span>
-        <span class="st">${link ? `<a href="${link}" target="_blank" title="${esc(L.details_shot)}">${st}</a>` : st}${m.ts ? `<br><small>${esc(tm(m.ts))}</small>` : ""}</span></div>`;
+        <span class="st">${link ? `<a href="${link}" target="_blank" title="${esc(L.details_shot)}">${st}</a>` : st}${m.ts ? `<br><small>${esc(tm(m.ts))}</small>` : ""}${m.proxy_note ? `<br><small style="color:var(--proxy)" title="${esc(m.proxy_note)}">${esc(L.proxy_note_kept)}</small>` : ""}</span></div>`;
       if (m.state === "bad" || m.state === "warn") {
         h += `<div class="prob"><div class="r">${esc(m.reason)}</div>${m.shot ? `<a href="${ROLE === "admin" ? "/result/" + m.shot_id : "/shot/" + encodeURI(m.shot)}" target="_blank" title="${esc(L.what_user_sees)}"><img loading="lazy" src="/shot/${encodeURI(m.shot)}" alt="${esc(L.screenshot)}"></a>` : ""}</div>`;
       }

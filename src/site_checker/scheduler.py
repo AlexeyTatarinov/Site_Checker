@@ -93,7 +93,7 @@ class RunManager:
             now = datetime.now().astimezone()
             alarm_jobs = []
             for job, r in bad:
-                if any(x.startswith(PROXY_ISSUE_PREFIXES) for x in r.reasons):
+                if r.status.value == "Inconclusive" or any(x.startswith(PROXY_ISSUE_PREFIXES) for x in r.reasons):
                     continue  # прокси не работает: браузер через него тоже ничего не покажет
                 last = self.storage.last_browser_check_ts(*job.key)
                 if last and now - datetime.fromisoformat(last) < cooldown:

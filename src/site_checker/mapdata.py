@@ -81,6 +81,10 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
             "status": r["status"],
         })
         last_ts = max(last_ts or r["ts"], r["ts"])
+        if r.get("_proxy_note"):  # сейчас прокси сбоит, показываем последний подтверждённый результат
+            item["proxy_note"] = r["_proxy_note"]
+            summary["proxy"] += 1
+            proxy_reason[j.proxy.id] = r["_proxy_note"]
         if r["status"] == "Accessible":
             item["state"] = "ok"
             summary["ok"] += 1
@@ -173,3 +177,25 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
         "sites": sites,
         "links": list(links.values()),
     }
+
+
+def hide_proxy_issues(snap: dict) -> dict:
+    """Зрителям сбои прокси не показываем: это техническая кухня, а не доступность сайта.
+    Пара, по которой нет подтверждённого результата, выглядит как «ещё нет данных» (серая)."""
+    snap["summary"]["proxy"] = 0
+    fix = lambda st: "nodata" if st == "proxy" else st  # noqa: E731
+    for d in snap["dots"]:
+        d["proxy_reason"] = None
+        d["state"] = fix(d["state"])
+    for c in snap["countries"]:
+        c["state"] = fix(c["state"])
+    for s in snap["sites"]:
+        s["state"] = fix(s["state"])
+    for lk in snap["links"]:
+        lk["state"] = fix(lk["state"])
+        lk["proxy_down"] = 0
+        for m in lk["mirrors"]:
+            m.pop("proxy_note", None)
+            if m["state"] == "proxy":
+                m.update({"state": "nodata", "reason": "", "status_ru": "нет данных", "http": None})
+    return snap

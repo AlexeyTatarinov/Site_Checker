@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 from .report import daily_report, frame_label, hour_frames, to_csv
 from .classify import is_proxy_issue
 from .geo import country_info
-from .mapdata import build_map
+from .mapdata import build_map, hide_proxy_issues
 from markupsafe import Markup, escape
 
 from . import auth, i18n
@@ -254,7 +254,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         return render(request, "map.html", {**common(cfg, tz), "js_l": i18n.table(request.state.lang)})
 
     @app.get("/api/map")
-    def api_map(at: str | None = None):
+    def api_map(request: Request, at: str | None = None):
         """Снимок дашборда: сейчас или на момент at (ISO, UTC) для машины времени."""
         cfg = manager.config()
         tz = ZoneInfo(cfg.schedule.timezone)
@@ -268,6 +268,8 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             snap["manual_only"] = not cfg.schedule.times and not cfg.schedule.quick_interval_min
             snap["paused"] = cfg.schedule.paused
             snap["active_hours"] = cfg.schedule.active_hours
+        if getattr(request.state, "role", "admin") != "admin":
+            hide_proxy_issues(snap)
         return snap
 
     @app.get("/api/timeline")
