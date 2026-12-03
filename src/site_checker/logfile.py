@@ -27,10 +27,38 @@ def _secrets() -> list[str]:
     return sorted({s for s in out if len(s) >= 6}, key=len, reverse=True)
 
 
-def mask(text: str) -> str:
-    for s in _secrets():
+# Логин:пароль внутри адреса: http://user:pass@host → http://***@host
+_URL_CREDS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@")
+
+
+def mask(text: str, extra: list[str] | tuple[str, ...] = ()) -> str:
+    for s in _all_secrets(extra):
         text = text.replace(s, "***")
-    return text
+    return _URL_CREDS.sub(r"\1***@", text)
+
+
+def _all_secrets(extra=()) -> list[str]:
+    out = set(_secrets()) | {e for e in extra if e and len(e) >= 4}
+    return sorted(out, key=len, reverse=True)
+
+
+def scrub(obj, extra: list[str] | tuple[str, ...] = ()):
+    """То же, что mask, но для целых ответов (словари и списки): пароли прокси не уходят на страницы."""
+    secrets_ = _all_secrets(extra)
+
+    def walk(x):
+        if isinstance(x, str):
+            for s in secrets_:
+                if s in x:
+                    x = x.replace(s, "***")
+            return _URL_CREDS.sub(r"\1***@", x) if "@" in x else x
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [walk(v) for v in x]
+        return x
+
+    return walk(obj)
 
 
 class _MaskFilter(logging.Filter):

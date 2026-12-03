@@ -338,12 +338,27 @@ def save(config_path: Path, form: dict, template: Path | None = None) -> list[st
         v = (acc.get(key) or "").strip()
         if v:
             env_updates[var] = v
-    for key, var in (("admin_password", "ADMIN_PASSWORD"), ("viewer_password", "VIEWER_PASSWORD")):
+    from . import auth
+
+    names = {"ADMIN_USER": env_updates.get("ADMIN_USER") or auth.admin_user(),
+             "VIEWER_USER": env_updates.get("VIEWER_USER") or auth.viewer_user()}
+    for key, var, who in (("admin_password", "ADMIN_PASSWORD", "администратора / admin"),
+                          ("viewer_password", "VIEWER_PASSWORD", "зрителя / viewer")):
         v = acc.get(key) or ""
         if v:
-            if len(v) < 6:
-                return ["Пароль должен быть не короче 6 символов. / Password must be at least 6 characters."]
+            user = names["ADMIN_USER" if var == "ADMIN_PASSWORD" else "VIEWER_USER"]
+            if auth.weak_password(v, user):
+                return [f"Пароль {who} слишком простой: нужно от 8 символов, и буквы, и цифры, не совпадать с логином "
+                        "и не быть из частых (password1, qwerty123). / Password is too weak: 8+ characters, letters "
+                        "and digits, not the login and not a common one."]
+            if len(v) > 200 or any(c in v for c in "\r\n\0"):
+                return ["Пароль содержит недопустимые символы. / Password has invalid characters."]
             env_updates[var] = v
+    if acc.get("admin_password") and acc.get("admin_password") == acc.get("viewer_password"):
+        return ["Пароли администратора и зрителя должны отличаться. / Admin and viewer passwords must differ."]
+    for var in ("ADMIN_USER", "VIEWER_USER"):
+        if var in env_updates and (len(env_updates[var]) > 60 or any(c in env_updates[var] for c in "\r\n\0=")):
+            return ["Логин содержит недопустимые символы. / Login has invalid characters."]
     if env_updates:
         write_env(env_path, env_updates)
     _write_config(config_path, new)

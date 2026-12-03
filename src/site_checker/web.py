@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
-import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -27,6 +27,7 @@ from . import auth, i18n, tunnel
 from . import settings as settings_mod
 from .geo import COUNTRIES
 from .scheduler import ConfigError, QuickScheduler, ReportWriter, RunManager, Scheduler
+from .logfile import mask, scrub
 from .storage import Storage
 
 log = logging.getLogger(__name__)
@@ -40,6 +41,20 @@ STATUS_CSS = {
     "Captcha / Anti-bot": "captcha",
     "Inconclusive": "unknown",
 }
+# Что странице можно загружать: только свои файлы и шрифт Lexend с Google Fonts.
+CSP = "; ".join((
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+))
+
 STATUS_RU = {
     "Accessible": "Доступен",
     "Partially Accessible": "Частично",
@@ -78,17 +93,78 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         scheduler.stop()
         quick_scheduler.stop()
 
-    app = FastAPI(title="BraveRave", lifespan=lifespan)
+    # Встроенные страницы описания API (/docs, /redoc) наружу не нужны.
+    app = FastAPI(title="BraveRave", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     data_path = Path(data_dir)
+
+    def public_hosts() -> tuple[str, ...]:
+        url = tunnel.public_url()
+        return (url.split("://", 1)[1].lower(),) if url else ()
 
     @app.middleware("http")
     async def access(request: Request, call_next):
         """Язык интерфейса (cookie lang, по умолчанию английский) и права: администратор или зритель."""
         request.state.lang = i18n.norm(request.cookies.get("lang"))
         if not auth.login_required():
-            request.state.role = "admin"  # пароль не задан: локальный режим, вход не спрашивается
+            # Пароль не задан: локальный режим, вход не спрашивается. Тогда программа отвечает только
+            # по адресу 127.0.0.1/localhost, чтобы чужой сайт не смог достучаться до неё через свой домен.
+            if not auth.local_host_header(request):
+                return _secure(Response("Set an admin password to open BraveRave by another address.",
+                                        status_code=403, media_type="text/plain"), request)
+            request.state.role = "admin"
         else:
             request.state.role = auth.read_token(request.cookies.get(auth.COOKIE), data_path)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not auth.same_origin(request, public_hosts()):
+            log.warning("Отклонён запрос %s %s с чужой страницы (Origin %s) с адреса %s", request.method,
+                        request.url.path, request.headers.get("origin") or request.headers.get("referer"),
+                        auth.client_ip(request))
+            return _secure(JSONResponse({"error": "cross-site request blocked"}, status_code=403), request)
+        return _secure(await _no_secrets(await _route(request, call_next)), request)
+
+    _pw_cache: dict = {"key": None, "list": []}
+
+    def config_secrets() -> list[str]:
+        """Пароли прокси из config.yaml (если они там, а не в .env). Перечитываем, только когда файл изменился."""
+        try:
+            key = manager.config_path.stat().st_mtime_ns
+        except OSError:
+            return []
+        if _pw_cache["key"] != key:
+            try:
+                _pw_cache["list"] = proxy_secrets(manager.config())
+            except ConfigError:
+                _pw_cache["list"] = []
+            _pw_cache["key"] = key
+        return _pw_cache["list"]
+
+    async def _no_secrets(resp):
+        """Последний рубеж: из любой страницы и любого ответа API вырезаем пароли прокси и логин:пароль@ в адресах."""
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if not ctype.startswith(("text/html", "application/json", "text/csv", "text/plain")) or not hasattr(resp, "body_iterator"):
+            return resp
+        body = b"".join([chunk async for chunk in resp.body_iterator])
+        text = body.decode("utf-8", errors="replace")
+        clean = mask(text, config_secrets())
+        headers = {k: v for k, v in resp.headers.items() if k.lower() != "content-length"}
+        return Response(clean.encode("utf-8") if clean != text else body, status_code=resp.status_code,
+                        headers=headers, media_type=None)
+
+    def _secure(resp, request: Request):
+        """Заголовки безопасности на каждый ответ."""
+        h = resp.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("Referrer-Policy", "same-origin")
+        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+        h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        h.setdefault("Content-Security-Policy", CSP)
+        if request.url.scheme == "https":
+            h.setdefault("Strict-Transport-Security", "max-age=31536000")
+        if request.url.path.startswith(("/api/", "/settings", "/logs", "/result/", "/table", "/export")):
+            h.setdefault("Cache-Control", "no-store")
+        return resp
+
+    async def _route(request: Request, call_next):
         path = request.url.path
         if path in ("/login", "/healthz") or path.startswith(("/static/", "/lang/")):
             return await call_next(request)
@@ -103,6 +179,10 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             return RedirectResponse("/", status_code=303)
         return await call_next(request)
 
+    def proxy_secrets(cfg) -> list[str]:
+        """Пароли прокси из настроек: их вырезаем из всего, что уходит на страницы."""
+        return [p.password for p in cfg.proxies if p.password]
+
     def render(request: Request, name: str, ctx: dict):
         lang = request.state.lang
         ctx = {
@@ -114,26 +194,27 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     @app.get("/lang/{code}")
     def set_lang(request: Request, code: str):
-        resp = RedirectResponse(request.headers.get("referer") or "/", status_code=303)
+        resp = RedirectResponse(auth.safe_back(request), status_code=303)
         resp.set_cookie("lang", i18n.norm(code), max_age=365 * 24 * 3600, samesite="lax")
         return resp
 
     @app.get("/login", response_class=HTMLResponse)
-    def login_page(request: Request, err: int = 0):
+    def login_page(request: Request, err: int = 0, left: int = -1):
         if not auth.login_required():
             return RedirectResponse("/", status_code=303)
-        return render(request, "login.html", {"err": err})
+        return render(request, "login.html", {"err": err, "left": max(-1, min(left, auth.LoginLimiter.MAX_FAILS))})
 
     limiter = auth.LoginLimiter()
     app.state.login_limiter = limiter
 
     def set_session(request: Request, resp, role: str) -> None:
         # По https (туннель Cloudflare) cookie помечается secure: браузер не отправит её по http.
-        resp.set_cookie(auth.COOKIE, auth.make_token(role, data_path), max_age=auth.MAX_AGE, httponly=True,
-                        samesite="lax", secure=request.url.scheme == "https")
+        secure = request.url.scheme == "https" or tunnel.share_mode()
+        resp.set_cookie(auth.COOKIE, auth.make_token(role, data_path), max_age=auth.max_age(role), httponly=True,
+                        samesite="lax", secure=secure, path="/")
 
     @app.post("/login")
-    def login(request: Request, username: str = Form(""), password: str = Form("")):
+    async def login(request: Request, username: str = Form("", max_length=200), password: str = Form("", max_length=200)):
         ip = auth.client_ip(request)
         if limiter.blocked(ip):
             log.warning("Вход заблокирован после многих ошибок: %s", ip)
@@ -141,10 +222,15 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         role = auth.check_login(username, password)
         if not role:
             limiter.fail(ip)
-            log.warning("Неверный логин или пароль с адреса %s", ip)
-            time.sleep(limiter.DELAY)  # замедляем подбор
-            return RedirectResponse("/login?err=1", status_code=303)
+            log.warning("Неверный логин или пароль с адреса %s (логин %r)", ip, (username or "")[:40])
+            await asyncio.sleep(limiter.DELAY)  # замедляем подбор, не занимая потоки сервера
+            if limiter.blocked(ip):
+                log.warning("Адрес %s заблокирован на %d мин после %d неверных попыток", ip,
+                            limiter.BLOCK // 60, limiter.MAX_FAILS)
+                return RedirectResponse("/login?err=2", status_code=303)
+            return RedirectResponse(f"/login?err=1&left={limiter.left(ip)}", status_code=303)
         limiter.success(ip)
+        log.info("Вход: %s с адреса %s", "администратор" if role == "admin" else "зритель", ip)
         resp = RedirectResponse("/", status_code=303)
         set_session(request, resp, role)
         return resp
@@ -152,7 +238,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     @app.get("/logout")
     def logout():
         resp = RedirectResponse("/login" if auth.login_required() else "/", status_code=303)
-        resp.delete_cookie(auth.COOKIE)
+        resp.delete_cookie(auth.COOKIE, path="/")
         return resp
     @app.exception_handler(ConfigError)
     def config_error(request: Request, exc: ConfigError):
@@ -205,15 +291,29 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             "phone_urls": [f"http://{ip}:{os.environ['SITE_CHECKER_PUBLIC_PORT']}" for ip in _lan_ips()] if os.environ.get("SITE_CHECKER_PUBLIC_PORT") else [],
             "access": {"admin_user": auth.admin_user(), "viewer_user": auth.viewer_user(),
                        "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password()),
-                       "admin_weak": bool(auth.admin_password()) and auth.weak_password(auth.admin_password()),
-                       "viewer_weak": bool(auth.viewer_password()) and auth.weak_password(auth.viewer_password())},
+                       "admin_weak": bool(auth.admin_password()) and auth.weak_password(auth.admin_password(), auth.admin_user()),
+                       "viewer_weak": bool(auth.viewer_password()) and auth.weak_password(auth.viewer_password(), auth.viewer_user())},
             "share": {"on": tunnel.share_mode(), "url": tunnel.public_url()},
         })
+
+    async def json_body(request: Request) -> dict:
+        # Только настоящий JSON от страниц программы: обычная HTML-форма с чужого сайта так отправить не может.
+        if "application/json" not in (request.headers.get("content-type") or "").lower():
+            raise HTTPException(415, "application/json expected")
+        if int(request.headers.get("content-length") or 0) > 2_000_000:
+            raise HTTPException(413, "too large")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "bad json")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "bad json")
+        return body
 
     @app.post("/api/pause")
     async def pause(request: Request):
         """Пауза или продолжение автопроверок (кнопка в шапке)."""
-        body = await request.json()
+        body = await json_body(request)
         settings_mod.set_paused(config_path, bool(body.get("paused")))
         return {"ok": True, "paused": bool(body.get("paused"))}
 
@@ -225,7 +325,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                     raise HTTPException(400, "в демо-режиме настройки не сохраняются")
             except ConfigError:
                 pass
-        body = await request.json()
+        body = await json_body(request)
         errors = settings_mod.save(config_path, body, template_path)
         if errors:
             return JSONResponse({"ok": False, "errors": errors})
@@ -304,7 +404,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             from .notify import proxy_alerts
 
             snap["proxy_alerts"] = proxy_alerts(cfg, storage)
-        return snap
+        return scrub(snap, proxy_secrets(cfg))
 
     @app.get("/api/timeline")
     def api_timeline(days: int = 7):
@@ -424,12 +524,12 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     @app.post("/run-quick")
     def run_quick_now(request: Request):
         manager.start_quick()
-        return RedirectResponse(request.headers.get("referer") or "/", status_code=303)
+        return RedirectResponse(auth.safe_back(request), status_code=303)
 
     @app.post("/run")
     def run_now(request: Request):
         manager.start("manual")
-        return RedirectResponse(request.headers.get("referer") or "/", status_code=303)
+        return RedirectResponse(auth.safe_back(request), status_code=303)
 
     @app.get("/result/{rid}", response_class=HTMLResponse)
     def result(request: Request, rid: int):
@@ -438,7 +538,8 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             raise HTTPException(404)
         cfg = manager.config()
         tz = ZoneInfo(cfg.schedule.timezone)
-        details = json.loads(r["details"])
+        details = scrub(json.loads(r["details"]), proxy_secrets(cfg))
+        r = scrub(dict(r), proxy_secrets(cfg))
         hist = storage.history(r["site_id"], r["mirror"], r["page"], r["proxy_id"])
         return render(
             request,
@@ -448,29 +549,31 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     @app.get("/shot/{path:path}")
     def shot(path: str):
-        base = storage.data_dir.resolve()
-        f = (base / path).resolve()
-        if base not in f.parents or not f.is_file():
+        # Отдаём только картинки из папки скриншотов: база, журнал и ключ сессий рядом, их не показываем.
+        base = storage.screens_dir.resolve()
+        rel = path[len("screenshots/"):] if path.startswith("screenshots/") else path
+        f = (base / rel).resolve()
+        if base not in f.parents or not f.is_file() or f.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             raise HTTPException(404)
-        return FileResponse(f)
+        return FileResponse(f, headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get("/export.csv")
     def export(run: int | None = None):
         rows = storage.run_results(run) if run else list(storage.effective_latest().values())
         name = f"site_checker_run_{run}.csv" if run else "site_checker_latest.csv"
         return Response(
-            to_csv(rows), media_type="text/csv; charset=utf-8",
+            mask(to_csv(rows), proxy_secrets(manager.config())), media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )
 
     @app.get("/api/latest")
     def api_latest():
         """Для будущего Telegram-бота и интеграций."""
-        return [
+        return scrub([
             {k: r[k] for k in ("id", "ts", "site_id", "mirror", "mirror_role", "page", "url", "proxy_id",
                                "proxy_country", "proxy_city", "status", "reasons", "http_status")}
             for r in storage.effective_latest().values()
-        ]
+        ], proxy_secrets(manager.config()))
 
     @app.get("/logs", response_class=HTMLResponse)
     def logs(request: Request):

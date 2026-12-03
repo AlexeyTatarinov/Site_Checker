@@ -37,16 +37,23 @@ def test_share_requires_both_passwords(monkeypatch, capsys):
     assert not cli.share_ready()
     assert "зрителя" in capsys.readouterr().out
     monkeypatch.setenv("VIEWER_PASSWORD", "1111")
-    assert cli.share_ready()
+    assert not cli.share_ready()  # простой пароль: ссылку не открываем
     assert "слишком простой" in capsys.readouterr().out
+    monkeypatch.setenv("VIEWER_PASSWORD", "Admin-pass-77")
+    assert not cli.share_ready()  # одинаковые пароли у администратора и зрителя
+    monkeypatch.setenv("VIEWER_PASSWORD", "Strong-view-42")
+    assert cli.share_ready()
 
 
 def test_bruteforce_blocked_per_ip(tmp_path, monkeypatch):
     c = TestClient(_app(tmp_path, monkeypatch), follow_redirects=False, client=("127.0.0.1", 50000))
     bad = {"username": "viewer", "password": "nope"}
-    for _ in range(auth.LoginLimiter.MAX_FAILS):
+    for i in range(auth.LoginLimiter.MAX_FAILS - 1):
         r = c.post("/login", data=bad, headers={"CF-Connecting-IP": "1.2.3.4"})
-        assert r.headers["location"] == "/login?err=1"
+        assert r.headers["location"] == f"/login?err=1&left={auth.LoginLimiter.MAX_FAILS - 1 - i}"
+    # Последняя неверная попытка сразу сообщает о блокировке
+    r = c.post("/login", data=bad, headers={"CF-Connecting-IP": "1.2.3.4"})
+    assert r.headers["location"] == "/login?err=2"
     # Теперь даже верный пароль с этого адреса не пускает
     r = c.post("/login", data={"username": "viewer", "password": "Strong-view-42"}, headers={"CF-Connecting-IP": "1.2.3.4"})
     assert r.headers["location"] == "/login?err=2"
