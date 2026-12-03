@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-site_checker = ["templates/*.html", "static/vendor/*"]
+site_checker = ["templates/*.html", "templates/partials/*.html", "static/vendor/*", "slack/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

@@ -17,6 +17,10 @@ from .storage import Storage
 log = logging.getLogger("site_checker")
 
 
+class ConfigError(Exception):
+    """config.yaml или .env не заполнены или с ошибкой: дашборд отправляет на страницу «Настройки»."""
+
+
 def next_run_time(now: datetime, schedule: Schedule) -> datetime:
     """Ближайшее время из расписания строго после now (now с часовым поясом)."""
     tz = ZoneInfo(schedule.timezone)
@@ -43,8 +47,12 @@ class RunManager:
         self.last_error: str | None = None
 
     def config(self) -> Config:
-        """config.yaml + замены зеркал из Slack/дашборда поверх него."""
-        return apply_changes(load_config(self.config_path), self.storage.active_mirror_changes())
+        """config.yaml + применённые админом замены доменов (страница «Домены») поверх него."""
+        try:
+            cfg = load_config(self.config_path)
+        except Exception as e:  # noqa: BLE001
+            raise ConfigError(str(e)) from e
+        return apply_changes(cfg, self.storage.active_mirror_changes())
 
     def start(self, trigger: str) -> bool:
         if self.config().demo:
@@ -67,19 +75,34 @@ class RunManager:
         finally:
             self.running = False
 
-    def run_quick_and_alarm(self) -> None:
+    def start_quick(self) -> bool:
+        """Кнопка «Лёгкая проверка»: один круг лёгких проверок вручную, работает и на паузе, без скриншотов."""
+        if self.config().demo or self.quick_running:
+            return False
+        threading.Thread(target=self.run_quick_and_alarm, kwargs={"manual": True}, daemon=True).start()
+        return True
+
+    def run_quick_and_alarm(self, manual: bool = False) -> None:
         """Быстрая проверка всех пар; где нашлась проблема, сразу браузер со скриншотом (с лимитом частоты)."""
         cfg = self.config()
-        if cfg.demo or self.quick_running:
+        if cfg.demo or self.quick_running or (not manual and not cfg.schedule.is_active(datetime.now().astimezone())):
             return
         self.quick_running = True
         try:
             _, bad = run_quick(cfg, self.storage, log=log.info)
+            try:
+                from .notify import check_and_notify
+
+                check_and_notify(cfg, self.storage)
+            except Exception:  # noqa: BLE001
+                log.exception("проверка предупреждений о прокси упала")
+            if manual or not cfg.schedule.alarm_enabled:
+                return
             cooldown = timedelta(minutes=cfg.schedule.alarm_cooldown_min)
             now = datetime.now().astimezone()
             alarm_jobs = []
             for job, r in bad:
-                if any(x.startswith(PROXY_ISSUE_PREFIXES) for x in r.reasons):
+                if r.status.value == "Inconclusive" or any(x.startswith(PROXY_ISSUE_PREFIXES) for x in r.reasons):
                     continue  # прокси не работает: браузер через него тоже ничего не покажет
                 last = self.storage.last_browser_check_ts(*job.key)
                 if last and now - datetime.fromisoformat(last) < cooldown:
@@ -117,18 +140,28 @@ class QuickScheduler(threading.Thread):
 
     def run(self) -> None:
         self._stop.wait(30)  # дать серверу спокойно стартовать
+        last_run: datetime | None = None
         while not self._stop.is_set():
             try:
-                interval = self.manager.config().schedule.quick_interval_min
+                sch = self.manager.config().schedule
+                interval = sch.quick_interval_min
+                active = sch.is_active(datetime.now().astimezone())
             except Exception:  # noqa: BLE001
-                interval = 0
-            if interval <= 0:
+                interval, active = 0, False
+            # Настройки перечитываются каждые 20 секунд: пауза, интервал и часы работы действуют сразу.
+            if interval <= 0 or not active:
                 self.next_at = None
-                self._stop.wait(60)
+                self._stop.wait(20)
                 continue
-            self.manager.run_quick_and_alarm()
-            self.next_at = datetime.now().astimezone() + timedelta(minutes=interval)
-            self._stop.wait(interval * 60)
+            now = datetime.now().astimezone()
+            due = last_run + timedelta(minutes=interval) if last_run else now
+            if now >= due:
+                last_run = now
+                self.next_at = now + timedelta(minutes=interval)
+                self.manager.run_quick_and_alarm()
+            else:
+                self.next_at = due
+            self._stop.wait(20)
 
 
 class Scheduler(threading.Thread):
@@ -145,6 +178,11 @@ class Scheduler(threading.Thread):
         while not self._stop.is_set():
             try:
                 schedule = self.manager.config().schedule
+                if not schedule.times:
+                    # Расписание пустое: полные проверки только по кнопке «Проверить сейчас».
+                    self.next_at = None
+                    self._stop.wait(60)
+                    continue
                 self.next_at = next_run_time(datetime.now().astimezone(), schedule)
             except Exception:  # noqa: BLE001
                 log.exception("не удалось прочитать расписание, повтор через минуту")
@@ -155,14 +193,17 @@ class Scheduler(threading.Thread):
             while not self._stop.is_set():
                 left = (self.next_at - datetime.now().astimezone()).total_seconds()
                 if left <= 0:
-                    if not self.manager.start("schedule"):
+                    if not self.manager.config().schedule.is_active(datetime.now().astimezone()):
+                        log.info("плановая проверка пропущена: пауза или вне часов работы")
+                    elif not self.manager.start("schedule"):
                         log.warning("прошлый прогон ещё идёт, пропускаю этот запуск")
                     break
                 self._stop.wait(min(left, 60))
                 if datetime.now().astimezone() >= self.next_at:
                     continue  # время пришло: запуск на следующем шаге цикла
                 try:
-                    if next_run_time(datetime.now().astimezone(), self.manager.config().schedule) != self.next_at:
+                    sch = self.manager.config().schedule
+                    if not sch.times or next_run_time(datetime.now().astimezone(), sch) != self.next_at:
                         break
                 except Exception:  # noqa: BLE001
                     pass

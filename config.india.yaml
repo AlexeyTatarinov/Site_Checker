@@ -1,0 +1,70 @@
+# Пробный запуск: одна страна (Индия), один прокси, несколько сайтов.
+# При первом запуске start.bat / start.sh копирует этот файл в config.yaml. Правьте config.yaml.
+# Логин и пароль прокси сюда НЕ пишите: они в файле .env (строка PROXY_INDIA=...).
+
+schedule:
+  timezone: Europe/Moscow
+  # Полные проверки в браузере по расписанию выключены: на пробном прокси мало трафика.
+  # Проверка запускается кнопкой «Проверить сейчас» на дашборде. Чтобы включить: times: ["12:00"]
+  times: []
+  # Быстрая проверка (только HTML, без скриншота) раз в столько минут. 0 = выключить.
+  quick_interval_min: 30
+  alarm_cooldown_min: 60
+
+map:
+  highlight: [IN]
+
+defaults:
+  timeout_s: 45                  # резидентные прокси бывают медленными
+  retries: 1
+  concurrency: 2
+  geo_url: https://ipinfo.io/json
+  quick_max_kb: 200
+  block_text:
+    - "access denied"
+    - "not available in your region"
+    - "not available in your country"
+    - "service unavailable"
+    - "403 forbidden"
+    - "this site can't be reached"
+    - "domain is for sale"
+    - "this domain has expired"
+  captcha_text:
+    - "verify you are human"
+    - "are you a robot"
+    - "checking your browser"
+    - "captcha"
+
+proxies:
+  # Ротируемый резидентный прокси: каждый раз новый IP где-то в Индии, поэтому программа сверяет
+  # только страну. Сам прокси проверяется перед сайтами (работает ли он и из Индии ли IP),
+  # отдельный тестовый сайт для этого не нужен. Город нужен только для точки на карте.
+  - id: india-1
+    country: IN
+    proxy: ${PROXY_INDIA}
+
+sites:
+  # Ваши сайты. Замените адреса на свои зеркала (можно 1–3 штуки), лишние строки удалите.
+  - id: site-1
+    name: Сайт 1
+    mirrors:
+      main:
+        - https://site-1-mirror-1.example
+        - https://site-1-mirror-2.example
+    pages:
+      - path: /
+        # Кусок заголовка вкладки, по которому видно, что открылся именно ваш сайт.
+        # Пока не знаете, оставьте закомментированным: проверка будет только «страница не пустая».
+        # expect_title_contains: "Название бренда"
+        min_text_length: 200
+    proxies: [india-1]
+
+  - id: site-2
+    name: Сайт 2
+    mirrors:
+      main:
+        - https://site-2-mirror-1.example
+    pages:
+      - path: /
+        min_text_length: 200
+    proxies: [india-1]

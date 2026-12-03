@@ -27,7 +27,28 @@ def _client(proxy: Proxy, timeout_s: float) -> httpx.Client:
     )
 
 
+# Запасной сервис, если первый не ответил (у резидентных прокси отдельный запрос иногда срывается).
+GEO_FALLBACK_URL = "http://ip-api.com/json/?fields=status,countryCode,city,query"
+
+
+def _norm(s: str | None) -> str:
+    import unicodedata
+
+    s = unicodedata.normalize("NFKD", s or "")
+    return "".join(ch for ch in s if not unicodedata.combining(ch)).lower().replace(".", " ").strip()
+
+
 def check_geo(proxy: Proxy, timeout_s: float, geo_url: str = GEO_URL) -> GeoResult:
+    """Где на самом деле выходит прокси. До 3 попыток, вторая и третья — через запасной сервис."""
+    res = GeoResult(error="не проверялось")
+    for url in (geo_url, GEO_FALLBACK_URL, geo_url):
+        res = _check_geo_once(proxy, timeout_s, url)
+        if res.ok or "407" in (res.error or ""):
+            break
+    return res
+
+
+def _check_geo_once(proxy: Proxy, timeout_s: float, geo_url: str) -> GeoResult:
     try:
         with _client(proxy, timeout_s) as c:
             r = c.get(geo_url)
@@ -40,6 +61,9 @@ def check_geo(proxy: Proxy, timeout_s: float, geo_url: str = GEO_URL) -> GeoResu
         msg = str(e)
         if "407" in msg:
             return GeoResult(error="прокси отклонил логин/пароль (HTTP 407)")
+        if any(code in msg for code in ("410", "412")):
+            # Похоже, так Evomi отказывает, когда под заданные город и провайдера (isp) сейчас нет ни одного IP.
+            return GeoResult(error=f"провайдер прокси не дал IP, скорее всего нет адресов под этот город и ISP ({msg[:80]})")
         return GeoResult(error=f"прокси не отвечает: {msg[:200]}")
     except Exception as e:  # noqa: BLE001
         return GeoResult(error=f"{type(e).__name__}: {e}")
@@ -53,9 +77,23 @@ def check_geo(proxy: Proxy, timeout_s: float, geo_url: str = GEO_URL) -> GeoResu
     if proxy.country:
         country_ok = (res.country or "").upper() == proxy.country.upper()
         # Город сверяем мягко: геобазы часто расходятся (Mumbai/Bombay, Delhi/New Delhi).
-        city_ok = not proxy.city or proxy.city.lower() in (res.city or "").lower() or (res.city or "").lower() in proxy.city.lower()
-        res.matches_expected = country_ok and city_ok
+        want, got = _norm(proxy.city), _norm(res.city)
+        res.city_ok = not want or (bool(got) and (want in got or got in want))
+        res.matches_expected = country_ok
     return res
+
+
+# Контрольный запрос: крошечный ответ (204 без тела), чтобы проверить, что прокси сейчас вообще работает.
+CONTROL_URL = "http://www.gstatic.com/generate_204"
+
+
+def control_check(proxy: Proxy, timeout_s: float) -> tuple[bool, str]:
+    try:
+        with _client(proxy, timeout_s) as c:
+            r = c.get(CONTROL_URL)
+        return r.status_code in (200, 204), f"HTTP {r.status_code}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {str(e)[:120]}"
 
 
 def check_http(url: str, proxy: Proxy, timeout_s: float) -> HttpResult:
@@ -95,6 +133,7 @@ def fetch_html(url: str, proxy: Proxy, timeout_s: float, max_bytes: int = 512_00
                     status_code=r.status_code,
                     response_time_ms=int((time.monotonic() - t0) * 1000),
                     final_url=str(r.url),
+                    bytes_down=r.num_bytes_downloaded or len(buf),  # байты «по проводу» (сжатые), иначе размер страницы
                 ),
                 html,
             )

@@ -47,16 +47,21 @@ CREATE INDEX IF NOT EXISTS ix_results_run ON results(run_id);
 CREATE TABLE IF NOT EXISTS mirror_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
-    site_id TEXT,
-    role TEXT,
+    action TEXT NOT NULL DEFAULT 'replace', -- replace | add | reserve | crm | none
+    kind TEXT NOT NULL DEFAULT 'live',      -- live | reserve | crm
+    sites TEXT,                       -- id сайтов через запятую (пусто = все, где есть старое зеркало)
+    label TEXT,                       -- «AR main», «резерв (main)»
     old_url TEXT,
     new_url TEXT,
-    status TEXT NOT NULL,              -- applied | reverted | unresolved
-    problem TEXT,                      -- почему не применили (для unresolved)
-    source TEXT NOT NULL,              -- slack | manual | api
-    source_ref TEXT,                   -- id сообщения в источнике (ts в Slack), чтобы не применить дважды
-    message TEXT,                      -- исходный текст сообщения
-    author TEXT
+    status TEXT NOT NULL,             -- proposed | applied | rejected | reverted | unresolved | ignored
+    problem TEXT,                     -- почему не понял (для unresolved)
+    probe TEXT,                       -- результат пробной лёгкой проверки нового домена
+    source TEXT NOT NULL,             -- slack | manual | api
+    source_ref TEXT,                  -- ts сообщения в Slack, чтобы не разобрать дважды
+    link TEXT,                        -- ссылка на сообщение в Slack
+    message TEXT,
+    author TEXT,
+    decided_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_mirror_changes_ref ON mirror_changes(source, source_ref);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
@@ -65,6 +70,9 @@ CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+HOLD_HOURS = 3  # сколько часов держим последний подтверждённый результат, пока прокси сбоит
 
 
 class Storage:
@@ -134,7 +142,8 @@ class Storage:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (n,))]
 
-    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick"), at: str | None = None) -> list[dict]:
+    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick"), at: str | None = None,
+                       conclusive: bool = False) -> list[dict]:
         """Последний результат заданных видов для каждой комбинации сайт × зеркало × страница × прокси.
 
         at: ISO-время в UTC; тогда берётся состояние на этот момент (для машины времени).
@@ -144,6 +153,8 @@ class Storage:
         if at:
             cond = " AND ts <= ?"
             args.append(at)
+        if conclusive:
+            cond += " AND status != 'Inconclusive'"
         with self._conn() as c:
             rows = c.execute(
                 f"""SELECT r.* FROM results r
@@ -158,6 +169,30 @@ class Storage:
         with self._conn() as c:
             return [dict(r) for r in c.execute(
                 "SELECT ts, status, reasons FROM results WHERE ts >= ? AND status != 'Accessible' ORDER BY ts", (since,))]
+
+    def traffic(self, since: str) -> dict:
+        """Трафик лёгких проверок через прокси с момента since: число проверок и байты (оценка снизу)."""
+        with self._conn() as c:
+            row = c.execute(
+                """SELECT COUNT(*) AS n, SUM(COALESCE(json_extract(details, '$.http.bytes_down'), 0)) AS b,
+                          COUNT(json_extract(details, '$.http.bytes_down')) AS m
+                   FROM results WHERE kind = 'quick' AND ts >= ?""", (since,)).fetchone()
+            full = c.execute("SELECT COUNT(*) AS n FROM results WHERE kind != 'quick' AND ts >= ?", (since,)).fetchone()
+            return {"quick": row["n"] or 0, "quick_bytes": int(row["b"] or 0), "measured": row["m"] or 0,
+                    "browser": full["n"] or 0}
+
+    def proxy_health(self) -> dict[str, dict]:
+        """По каждому прокси: время последнего результата, последнего подтверждённого и первого вообще."""
+        with self._conn() as c:
+            rows = c.execute(
+                """SELECT proxy_id, MAX(ts) AS last, MIN(ts) AS first,
+                          MAX(CASE WHEN status != 'Inconclusive' THEN ts END) AS good
+                   FROM results GROUP BY proxy_id""").fetchall()
+            out = {r["proxy_id"]: dict(r) for r in rows}
+            for pid, d in out.items():
+                row = c.execute("SELECT reasons FROM results WHERE proxy_id=? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+                d["reason"] = row["reasons"] if row else ""
+            return out
 
     def time_range(self) -> tuple[str | None, str | None]:
         with self._conn() as c:
@@ -205,6 +240,17 @@ class Storage:
             f = full.get(k)
             if f is None or (q["id"] > f["id"] and q["status"] != "Accessible"):
                 out[k] = q
+        # Если последняя проверка не удалась из-за прокси, показываем последний подтверждённый результат
+        # (не старше HOLD_HOURS), а сбой прокси прикладываем пометкой для администратора.
+        stale = [k for k, r in out.items() if r["status"] == "Inconclusive"]
+        if stale:
+            good = {key(r): r for r in self.latest_results(("full", "alarm", "quick"), at, conclusive=True)}
+            from datetime import datetime, timedelta
+
+            for k in stale:
+                g = good.get(k)
+                if g and datetime.fromisoformat(out[k]["ts"]) - datetime.fromisoformat(g["ts"]) <= timedelta(hours=HOLD_HOURS):
+                    out[k] = {**g, "_proxy_note": out[k]["reasons"], "_proxy_ts": out[k]["ts"]}
         return out
 
     def last_browser_check_ts(self, site_id: str, mirror: str, page: str, proxy_id: str) -> str | None:
@@ -235,13 +281,14 @@ class Storage:
             return [dict(r) for r in c.execute("SELECT * FROM results WHERE run_id=? ORDER BY id", (run_id,))]
 
     # --- замены зеркал (см. mirror_changes.py) ---
-    def add_mirror_change(self, *, site_id, role, old_url, new_url, status, problem, source, source_ref, message,
-                          author=None, ts: str | None = None) -> int:
+    def add_mirror_change(self, *, action, kind, sites, label, old_url, new_url, status, problem, source,
+                          source_ref, message, author=None, ts: str | None = None, link: str | None = None) -> int:
         with self._lock, self._conn() as c:
             cur = c.execute(
-                """INSERT INTO mirror_changes(ts, site_id, role, old_url, new_url, status, problem, source, source_ref,
-                   message, author) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (ts or _now(), site_id, role, old_url, new_url, status, problem, source, source_ref, message, author),
+                """INSERT INTO mirror_changes(ts, action, kind, sites, label, old_url, new_url, status, problem,
+                   source, source_ref, link, message, author) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (ts or _now(), action, kind, sites, label, old_url, new_url, status, problem,
+                 source, source_ref, link, message, author),
             )
             return int(cur.lastrowid)
 
@@ -250,22 +297,42 @@ class Storage:
             return c.execute("SELECT 1 FROM mirror_changes WHERE source=? AND source_ref=? LIMIT 1",
                              (source, ref)).fetchone() is not None
 
+    def open_change_keys(self) -> set[tuple[str, str, str]]:
+        """Предложения, которые уже ждут решения или применены: второй раз их не предлагаем."""
+        with self._conn() as c:
+            return {(r["action"], r["old_url"] or "", r["new_url"] or "") for r in c.execute(
+                "SELECT action, old_url, new_url FROM mirror_changes WHERE status IN ('proposed','applied')")}
+
     def active_mirror_changes(self) -> list[dict]:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM mirror_changes WHERE status='applied' ORDER BY id")]
 
-    def mirror_changes(self, n: int = 200) -> list[dict]:
+    def mirror_changes(self, statuses: tuple[str, ...] | None = None, n: int = 300) -> list[dict]:
         with self._conn() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM mirror_changes ORDER BY id DESC LIMIT ?", (n,))]
+            if statuses:
+                marks = ",".join("?" * len(statuses))
+                rows = c.execute(f"SELECT * FROM mirror_changes WHERE status IN ({marks}) ORDER BY id DESC LIMIT ?",
+                                 (*statuses, n))
+            else:
+                rows = c.execute("SELECT * FROM mirror_changes WHERE status != 'ignored' ORDER BY id DESC LIMIT ?", (n,))
+            return [dict(r) for r in rows]
+
+    def count_proposed(self) -> int:
+        with self._conn() as c:
+            return int(c.execute("SELECT COUNT(*) FROM mirror_changes WHERE status='proposed'").fetchone()[0])
 
     def mirror_change(self, cid: int) -> dict | None:
         with self._conn() as c:
             r = c.execute("SELECT * FROM mirror_changes WHERE id=?", (cid,)).fetchone()
             return dict(r) if r else None
 
-    def set_mirror_change_status(self, cid: int, status: str) -> None:
+    def update_mirror_change(self, cid: int, **fields) -> None:
+        allowed = {"status", "action", "old_url", "sites", "probe", "decided_at"}
+        sets = {k: v for k, v in fields.items() if k in allowed}
+        if not sets:
+            return
         with self._lock, self._conn() as c:
-            c.execute("UPDATE mirror_changes SET status=? WHERE id=?", (status, cid))
+            c.execute(f"UPDATE mirror_changes SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), cid))
 
     def kv_get(self, k: str) -> str | None:
         with self._conn() as c:

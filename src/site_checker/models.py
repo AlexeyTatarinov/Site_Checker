@@ -21,6 +21,8 @@ class HttpResult:
     response_time_ms: int | None = None
     final_url: str | None = None
     error: str | None = None
+    # Сколько байт страницы пришло через прокси (в сжатом виде, как считает провайдер, без заголовков и TLS).
+    bytes_down: int | None = None
 
 
 @dataclass
@@ -29,7 +31,8 @@ class GeoResult:
     exit_ip: str | None = None
     country: str | None = None
     city: str | None = None
-    matches_expected: bool | None = None
+    matches_expected: bool | None = None  # страна совпала
+    city_ok: bool | None = None  # город совпал (у ротируемых прокси часто нет, это не ошибка)
     error: str | None = None
 
 

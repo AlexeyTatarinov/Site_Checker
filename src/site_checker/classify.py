@@ -8,13 +8,24 @@ PROXY_ERROR_MARKERS = ("ERR_PROXY", "ERR_TUNNEL", "proxy/connect", "ProxyError",
 
 
 def classify(geo: GeoResult, http: HttpResult, br: BrowserResult, is_direct: bool) -> tuple[Status, list[str]]:
+    status, reasons = _classify(geo, http, br, is_direct)
+    if not is_direct and status != Status.INCONCLUSIVE:
+        if not geo.ok:
+            reasons = [r for r in reasons if r != "ок"] + [f"страна прокси не проверена ({geo.error})"]
+        elif geo.city_ok is False:
+            reasons = [r for r in reasons if r != "ок"] + [f"город другой: {geo.city}"]
+    return status, reasons
+
+
+def _classify(geo: GeoResult, http: HttpResult, br: BrowserResult, is_direct: bool) -> tuple[Status, list[str]]:
     reasons: list[str] = []
 
-    # 1. Сначала убеждаемся, что сам прокси работает и стоит в нужном гео.
+    # 1. Сначала убеждаемся, что сам прокси работает и стоит в нужной стране.
     if not is_direct:
-        if not geo.ok:
+        # Сайт ответил, а сервис геолокации нет: сам прокси работает, судим по сайту.
+        if not geo.ok and not (br.loaded and br.status_code):
             return Status.INCONCLUSIVE, [f"проблема с прокси: {geo.error}"]
-        if geo.matches_expected is False:
+        if geo.ok and geo.matches_expected is False:
             return Status.INCONCLUSIVE, [f"гео не совпало: IP {geo.exit_ip} → {geo.country}/{geo.city}"]
 
     # 2. Ошибка прокси на самой проверке — это не блокировка сайта.
@@ -71,4 +82,4 @@ PROXY_ISSUE_PREFIXES = ("проблема с прокси", "гео не сов�
 
 def is_proxy_issue(r: dict) -> bool:
     """Сбой прокси или неверное гео: это не проблема сайта, показываем отдельно."""
-    return r["status"] == "Inconclusive" and (r.get("reasons") or "").startswith(PROXY_ISSUE_PREFIXES)
+    return r["status"] == "Inconclusive"  # «не ясно» никогда не считаем падением сайта
