@@ -9,12 +9,6 @@ PY=$(command -v python3 || command -v python || true)
 .venv/bin/python -m playwright install chromium
 [ -f config.yaml ] || cp config.india.yaml config.yaml
 [ -f .env ] || cp .env.example .env
-if ! grep -qE '^PROXY_INDIA=.+' .env; then
-  echo
-  echo "Впишите прокси в файл .env, строка PROXY_INDIA=core-residential.evomi.com:1000:ЛОГИН:ПАРОЛЬ_country-IN"
-  echo "и адреса своих сайтов в config.yaml, затем снова запустите ./start.sh"
-  exit 0
-fi
-.venv/bin/site-checker validate
-echo "Дашборд: http://127.0.0.1:8000 — нажмите «Проверить сейчас». Остановить: Ctrl+C"
+.venv/bin/site-checker validate >/dev/null 2>&1 && PAGE=/ || PAGE=/settings
+echo "Дашборд: http://127.0.0.1:8000$PAGE — прокси и сайты на странице «Настройки». Остановить: Ctrl+C"
 exec .venv/bin/site-checker serve

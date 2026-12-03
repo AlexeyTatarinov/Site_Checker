@@ -16,6 +16,10 @@ from .storage import Storage
 log = logging.getLogger("site_checker")
 
 
+class ConfigError(Exception):
+    """config.yaml или .env не заполнены или с ошибкой: дашборд отправляет на страницу «Настройки»."""
+
+
 def next_run_time(now: datetime, schedule: Schedule) -> datetime:
     """Ближайшее время из расписания строго после now (now с часовым поясом)."""
     tz = ZoneInfo(schedule.timezone)
@@ -42,7 +46,10 @@ class RunManager:
         self.last_error: str | None = None
 
     def config(self) -> Config:
-        return load_config(self.config_path)
+        try:
+            return load_config(self.config_path)
+        except Exception as e:  # noqa: BLE001
+            raise ConfigError(str(e)) from e
 
     def start(self, trigger: str) -> bool:
         if self.config().demo:

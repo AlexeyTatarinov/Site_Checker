@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% block title %}Настройки · Site Checker{% endblock %}
+{% block head %}
+<style>
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+label.f input, label.f select, label.f textarea {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 9px; width: 100%;
+}
+textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consolas, monospace !important; }
+.item { position: relative; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+.item .del { position: absolute; top: 8px; right: 8px; background: transparent; color: var(--bad); padding: 2px 8px; }
+.item h3 { margin: 0 0 10px; font-size: 14px; }
+.btn2 { background: transparent; color: var(--accent); border: 1px dashed var(--accent); }
+.hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+.msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-line; }
+.chk { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.chk label { display: flex; gap: 6px; align-items: center; color: var(--text); }
+.bar2 { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; display: flex; gap: 10px; align-items: center; }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <h1><a href="/" style="color:inherit">← Карта</a> · Настройки</h1>
+</header>
+
+{% if saved %}<div class="msg ok">Сохранено. Теперь откройте <a href="/">карту</a> и нажмите «Проверить сейчас».</div>{% endif %}
+{% if problem and not saved %}<div class="msg partial">Настройки пока не готовы: {{ problem }}</div>{% endif %}
+<div class="msg bad" id="errors" style="display:none"></div>
+
+<div class="card">
+  <h2>Прокси</h2>
+  <p class="hint" style="margin:0 0 10px">Можно вставить строку от провайдера целиком в поле «Адрес» (host:port:логин:пароль), программа сама разложит её по полям.
+    Пароль хранится только в файле .env на этом компьютере.</p>
+  <div id="proxies"></div>
+  <button type="button" class="btn2" id="addProxy">+ Добавить прокси</button>
+</div>
+
+<div class="card">
+  <h2>Сайты</h2>
+  <div id="sites"></div>
+  <button type="button" class="btn2" id="addSite">+ Добавить сайт</button>
+</div>
+
+<div class="bar2">
+  <button type="button" id="save">Сохранить</button>
+  <span class="muted" id="status"></span>
+</div>
+
+<template id="tplProxy">
+  <div class="item proxy">
+    <button type="button" class="del" title="Удалить">✕</button>
+    <h3>Прокси</h3>
+    <input type="hidden" name="id">
+    <div class="grid">
+      <label class="f">Страна
+        <select name="country">
+          <option value="">— без страны —</option>
+          {% for code, name in countries %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}
+        </select></label>
+      <label class="f">Город (можно пусто)<input name="city" placeholder="Delhi"></label>
+      <label class="f">Адрес host:port<input name="address" placeholder="core-residential.evomi.com:1000" autocomplete="off"></label>
+      <label class="f">Логин<input name="username" autocomplete="off"></label>
+      <label class="f">Пароль<input name="password" type="password" autocomplete="new-password"></label>
+    </div>
+    <p class="hint">Пустой адрес = проверка напрямую с этого компьютера, без прокси.</p>
+  </div>
+</template>
+
+<template id="tplSite">
+  <div class="item site">
+    <button type="button" class="del" title="Удалить">✕</button>
+    <input type="hidden" name="id">
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr))">
+      <label class="f">Название сайта<input name="name" placeholder="9winz"></label>
+      <label class="f">Заголовок вкладки содержит (необязательно)<input name="title" placeholder="например, название бренда"></label>
+    </div>
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top:10px">
+      <label class="f">Основные зеркала, по одному в строке<textarea name="main" placeholder="https://www.site.com&#10;https://www.site2.com"></textarea></label>
+      <label class="f">Запасные зеркала (необязательно)<textarea name="backup"></textarea></label>
+    </div>
+    <div style="margin-top:10px">
+      <div class="hint" style="margin-bottom:4px">Проверять через прокси:</div>
+      <div class="chk"></div>
+    </div>
+  </div>
+</template>
+
+<script>
+const FORM = {{ form | tojson }};
+const $ = (s, el = document) => el.querySelector(s);
+const proxiesEl = $("#proxies"), sitesEl = $("#sites");
+
+function addProxy(p = {}) {
+  const el = $("#tplProxy").content.firstElementChild.cloneNode(true);
+  $("[name=id]", el).value = p.id || "";
+  $("[name=country]", el).value = p.country === undefined ? "IN" : (p.country || "");
+  $("[name=city]", el).value = p.city || "";
+  $("[name=address]", el).value = p.address || "";
+  $("[name=username]", el).value = p.username || "";
+  const pw = $("[name=password]", el);
+  pw.placeholder = p.has_password ? "сохранён, оставьте пустым" : "";
+  $("[name=address]", el).addEventListener("change", e => {
+    const v = e.target.value.trim(), parts = v.split(":");
+    if (!v.includes("://") && parts.length >= 4) {
+      e.target.value = parts[0] + ":" + parts[1];
+      $("[name=username]", el).value = parts[2];
+      pw.value = parts.slice(3).join(":");
+    } else if (v.includes("://")) {
+      try { const u = new URL(v); e.target.value = u.hostname + ":" + u.port;
+        if (u.username) $("[name=username]", el).value = decodeURIComponent(u.username);
+        if (u.password) pw.value = decodeURIComponent(u.password); } catch (_) {}
+    }
+  });
+  el.querySelectorAll("input,select").forEach(i => i.addEventListener("change", refreshChecks));
+  $(".del", el).onclick = () => { el.remove(); refreshChecks(); };
+  proxiesEl.append(el);
+}
+
+function proxyList() {
+  return [...proxiesEl.querySelectorAll(".proxy")].map((el, i) => {
+    const id = $("[name=id]", el).value || ("new-" + i);
+    el.dataset.key = id;
+    const c = $("[name=country]", el).value, city = $("[name=city]", el).value;
+    return { key: id, label: [c, city].filter(Boolean).join(" / ") || id };
+  });
+}
+
+function refreshChecks() {
+  const list = proxyList();
+  sitesEl.querySelectorAll(".site").forEach(s => {
+    const box = $(".chk", s);
+    const prev = box.dataset.init ? JSON.parse(box.dataset.init) : null;
+    const checked = new Set(box.children.length ? [...box.querySelectorAll("input:checked")].map(i => i.value) : (prev || list.map(p => p.key)));
+    box.innerHTML = list.map(p => `<label><input type="checkbox" value="${p.key}" ${checked.has(p.key) || (!box.children.length && !prev) ? "checked" : ""}> ${p.label}</label>`).join("") || '<span class="hint">сначала добавьте прокси</span>';
+    delete box.dataset.init;
+  });
+}
+
+function addSite(s = {}) {
+  const el = $("#tplSite").content.firstElementChild.cloneNode(true);
+  $("[name=id]", el).value = s.id || "";
+  $("[name=name]", el).value = s.name || "";
+  $("[name=title]", el).value = s.title || "";
+  $("[name=main]", el).value = s.main || "";
+  $("[name=backup]", el).value = s.backup || "";
+  if (s.proxies) $(".chk", el).dataset.init = JSON.stringify(s.proxies);
+  $(".del", el).onclick = () => el.remove();
+  sitesEl.append(el);
+  refreshChecks();
+}
+
+FORM.proxies.forEach(addProxy);
+if (!FORM.proxies.length) addProxy();
+FORM.sites.forEach(addSite);
+if (!FORM.sites.length) addSite();
+$("#addProxy").onclick = () => { addProxy(); refreshChecks(); };
+$("#addSite").onclick = () => addSite();
+
+$("#save").onclick = async () => {
+  const proxies = [...proxiesEl.querySelectorAll(".proxy")].map(el => ({
+    id: $("[name=id]", el).value, country: $("[name=country]", el).value, city: $("[name=city]", el).value,
+    address: $("[name=address]", el).value, username: $("[name=username]", el).value, password: $("[name=password]", el).value,
+    _key: el.dataset.key,
+  }));
+  const sites = [...sitesEl.querySelectorAll(".site")].map(el => ({
+    id: $("[name=id]", el).value, name: $("[name=name]", el).value, title: $("[name=title]", el).value,
+    main: $("[name=main]", el).value, backup: $("[name=backup]", el).value,
+    proxies: [...el.querySelectorAll(".chk input:checked")].map(i => i.value),
+  }));
+  $("#status").textContent = "Сохраняю…";
+  const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxies, sites }) });
+  const j = await r.json().catch(() => ({ ok: false, errors: ["Сервер не ответил"] }));
+  if (j.ok) { location.href = "/settings?saved=1"; return; }
+  $("#status").textContent = "";
+  const box = $("#errors"); box.style.display = ""; box.textContent = (j.errors || [j.detail || "Ошибка"]).join("\n");
+  window.scrollTo(0, 0);
+};
+</script>
+{% endblock %}

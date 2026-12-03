@@ -1,0 +1,75 @@
+import yaml
+from fastapi.testclient import TestClient
+
+from site_checker.config import load_config
+from site_checker.web import create_app
+
+CFG = """
+schedule: {times: [], quick_interval_min: 30}
+proxies:
+  - {id: india-1, country: IN, proxy: "${PROXY_INDIA}"}
+sites:
+  - id: s
+    name: S
+    mirrors: {main: [https://a.com]}
+    pages: [{path: /, min_text_length: 200}]
+    proxies: [india-1]
+"""
+
+
+def _app(tmp_path, monkeypatch, cfg=CFG, env="PROXY_INDIA=http://u:secret_country-IN@h.example:1000\n"):
+    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
+    monkeypatch.delenv("PROXY_INDIA", raising=False)
+    (tmp_path / "config.yaml").write_text(cfg, encoding="utf-8")
+    (tmp_path / ".env").write_text("# comment\n" + env, encoding="utf-8")
+    return TestClient(create_app(tmp_path / "config.yaml", tmp_path / "data", enable_scheduler=False))
+
+
+def test_form_shows_current_settings_without_password(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch)
+    html = c.get("/settings").text
+    assert "h.example:1000" in html and "secret" not in html
+
+
+def test_save_keeps_password_and_env_name(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch)
+    form = {
+        "proxies": [{"id": "india-1", "country": "IN", "city": "", "address": "h.example:1000", "username": "u2", "password": ""}],
+        "sites": [{"id": "s", "name": "S", "title": "Brand", "main": "a.com\nhttps://b.com/", "backup": "", "proxies": ["india-1"]},
+                  {"id": "", "name": "New site", "title": "", "main": "https://n.com", "backup": "https://n2.com", "proxies": []}],
+    }
+    r = c.post("/api/settings", json=form).json()
+    assert r["ok"], r
+    raw = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+    assert raw["schedule"]["quick_interval_min"] == 30
+    assert raw["proxies"][0]["proxy"] == "${PROXY_INDIA}"
+    assert raw["sites"][0]["mirrors"]["main"] == ["https://a.com", "https://b.com"]
+    assert raw["sites"][0]["pages"][0] == {"path": "/", "min_text_length": 200, "expect_title_contains": "Brand"}
+    assert raw["sites"][1]["id"] == "new-site" and raw["sites"][1]["proxies"] == ["india-1"]
+    env = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "PROXY_INDIA=h.example:1000:u2:secret_country-IN" in env and "# comment" in env
+    cfg = load_config(tmp_path / "config.yaml")
+    assert cfg.proxies[0].password == "secret_country-IN" and cfg.proxies[0].username == "u2"
+
+
+def test_full_proxy_string_in_address(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch, env="PROXY_INDIA=\n")
+    form = {"proxies": [{"id": "india-1", "country": "IN", "address": "h.example:1000:usr:pw:x"}],
+            "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": ["india-1"]}]}
+    assert c.post("/api/settings", json=form).json()["ok"]
+    assert load_config(tmp_path / "config.yaml").proxies[0].password == "pw:x"
+
+
+def test_errors_are_reported_and_nothing_written(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch)
+    before = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    r = c.post("/api/settings", json={"proxies": [{"country": "IN", "address": "bad address"}], "sites": []}).json()
+    assert not r["ok"] and len(r["errors"]) == 2
+    assert (tmp_path / "config.yaml").read_text(encoding="utf-8") == before
+
+
+def test_broken_config_sends_to_settings(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch, cfg="sites:\n  - mirrors:\n      main:\nhttps://x.com\nhttps://y.com\n")
+    r = c.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/settings"
+    assert "не читается" in c.get("/settings").text

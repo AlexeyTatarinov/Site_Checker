@@ -1,0 +1,233 @@
+"""Страница «Настройки»: правка прокси и сайтов в форме вместо config.yaml и .env в Блокноте.
+
+Форма работает с упрощённым видом конфига:
+  прокси  → страна, город, адрес host:port, логин, пароль (секреты уходят в .env, в config.yaml ссылка ${PROXY_…})
+  сайты   → название, основные и запасные зеркала, кусок заголовка вкладки, через какие прокси проверять
+Остальные разделы config.yaml (расписание, правила по умолчанию, лишние поля страниц) сохраняются как были.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import yaml
+
+from .config import Config, _expand_env, load_dotenv
+
+_ENV_REF = re.compile(r"^\$\{([A-Z0-9_]+)\}$")
+
+
+def env_name(proxy_id: str) -> str:
+    return "PROXY_" + (re.sub(r"[^A-Z0-9]+", "_", proxy_id.upper()).strip("_") or "X")
+
+
+def _slug(s: str, prefix: str, taken: set[str]) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-") or prefix
+    sid, n = base, 2
+    while sid in taken:
+        sid, n = f"{base}-{n}", n + 1
+    taken.add(sid)
+    return sid
+
+
+def read_env(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def write_env(path: Path, updates: dict[str, str]) -> None:
+    """Меняет только нужные строки .env, остальное (комментарии, пароль дашборда) не трогает."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    left = dict(updates)
+    for i, line in enumerate(lines):
+        k = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
+        if k in left:
+            lines[i] = f"{k}={left.pop(k)}"
+    lines += [f"{k}={v}" for k, v in left.items()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for k, v in updates.items():
+        os.environ[k] = v
+
+
+def _split_proxy(s: str) -> tuple[str, str, str]:
+    """host:port:user:pass → ("host:port", user, pass). host:port → (host:port, "", "")."""
+    s = (s or "").strip()
+    if not s:
+        return "", "", ""
+    if "://" in s:
+        from urllib.parse import unquote, urlsplit
+
+        u = urlsplit(s)
+        return f"{u.hostname}:{u.port}", unquote(u.username or ""), unquote(u.password or "")
+    parts = s.split(":")
+    if len(parts) >= 4:
+        return f"{parts[0]}:{parts[1]}", parts[2], ":".join(parts[3:])
+    return s, "", ""
+
+
+def load_raw(config_path: Path, template: Path | None = None) -> tuple[dict, str | None]:
+    """Сырой config.yaml без подстановки .env. При ошибке разбора берём шаблон и возвращаем текст ошибки."""
+    try:
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.exists() else None
+        if raw is not None and not isinstance(raw, dict):
+            raise ValueError("файл должен состоять из разделов proxies:, sites: и т.д.")
+        return raw or {}, None
+    except Exception as e:  # noqa: BLE001
+        err = f"config.yaml не читается ({e}). Ниже показан чистый шаблон, после сохранения файл будет перезаписан."
+        if template and template.exists():
+            return yaml.safe_load(template.read_text(encoding="utf-8")) or {}, err
+        return {}, err
+
+
+def to_form(raw: dict, env: dict[str, str]) -> dict:
+    proxies = []
+    for p in raw.get("proxies") or []:
+        val = str(p.get("proxy") or "")
+        m = _ENV_REF.match(val.strip())
+        if m:
+            val = env.get(m.group(1), "")
+        addr, user, pw = _split_proxy(val)
+        proxies.append({
+            "id": p.get("id", ""), "country": p.get("country", ""), "city": p.get("city", ""),
+            "address": addr, "username": user, "has_password": bool(pw),
+        })
+    sites = []
+    for s in raw.get("sites") or []:
+        mir = s.get("mirrors") or {}
+        pages = s.get("pages") or [{}]
+        sites.append({
+            "id": s.get("id", ""), "name": s.get("name", ""),
+            "main": "\n".join(mir.get("main") or []), "backup": "\n".join(mir.get("backup") or []),
+            "title": (pages[0] or {}).get("expect_title_contains") or "",
+            "proxies": list(s.get("proxies") or []),
+        })
+    return {"proxies": proxies, "sites": sites}
+
+
+def _lines(text: str) -> list[str]:
+    out = []
+    for ln in re.split(r"[\s,;]+", text or ""):
+        ln = ln.strip()
+        if not ln:
+            continue
+        if "://" not in ln:
+            ln = "https://" + ln
+        out.append(ln.rstrip("/"))
+    return out
+
+
+def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[str, str]]:
+    """Собирает новый config (сырой, со ссылками ${…}) и строки для .env из данных формы."""
+    old_proxies = {p.get("id"): p for p in raw.get("proxies") or []}
+    old_sites = {s.get("id"): s for s in raw.get("sites") or []}
+    env_updates: dict[str, str] = {}
+    taken: set[str] = set()
+    proxies = []
+    for i, f in enumerate(form.get("proxies") or []):
+        country = (f.get("country") or "").strip().upper()
+        city = (f.get("city") or "").strip()
+        pid = (f.get("id") or "").strip()
+        if pid and pid not in taken:
+            taken.add(pid)
+        else:
+            pid = _slug(f"{country}-{city}" if city else f"{country or 'proxy'}-{i + 1}", "proxy", taken)
+        addr, user, pw = _split_proxy(f.get("address") or "")
+        user = (f.get("username") or "").strip() or user
+        pw = (f.get("password") or "").strip() or pw
+        old = old_proxies.get(f.get("id")) or {}
+        item = {k: v for k, v in old.items() if k in ("lat", "lon")}
+        item.update({"id": pid, "country": country})
+        if city:
+            item["city"] = city
+        if not addr:
+            item["proxy"] = ""
+        else:
+            prev = str(old.get("proxy") or "")
+            m = _ENV_REF.match(prev.strip())
+            if not pw:  # пароль не меняли: берём прежний
+                _, _, pw = _split_proxy(env.get(m.group(1), "") if m else prev)
+            var = m.group(1) if m else env_name(pid)  # прежнее имя строки в .env, если было
+            env_updates[var] = ":".join(x for x in (addr, user, pw) if x) if user else addr
+            item["proxy"] = "${" + var + "}"
+        proxies.append(item)
+
+    ids = [p["id"] for p in proxies]
+    staken: set[str] = set()
+    sites = []
+    for i, f in enumerate(form.get("sites") or []):
+        name = (f.get("name") or "").strip()
+        main, backup = _lines(f.get("main", "")), _lines(f.get("backup", ""))
+        if not name and not main and not backup:
+            continue  # пустая карточка
+        sid = (f.get("id") or "").strip()
+        if sid and sid not in staken:
+            staken.add(sid)
+        else:
+            sid = _slug(name, f"site-{i + 1}", staken)
+        old = old_sites.get(f.get("id")) or {}
+        pages = [dict(p or {}) for p in (old.get("pages") or [{"path": "/", "min_text_length": 200}])]
+        title = (f.get("title") or "").strip()
+        if title:
+            pages[0]["expect_title_contains"] = title
+        else:
+            pages[0].pop("expect_title_contains", None)
+        sel = [p for p in (f.get("proxies") or []) if p in ids] or list(ids)
+        item = {k: v for k, v in old.items() if k not in ("id", "name", "mirrors", "pages", "proxies")}
+        mirrors = {"main": main}
+        if backup:
+            mirrors["backup"] = backup
+        item.update({"id": sid, "name": name or sid, "mirrors": mirrors, "pages": pages, "proxies": sel})
+        sites.append(item)
+
+    new = {k: v for k, v in raw.items() if k not in ("proxies", "sites")}
+    new["proxies"] = proxies
+    new["sites"] = sites
+    return new, env_updates
+
+
+def save(config_path: Path, form: dict, template: Path | None = None) -> list[str]:
+    """Проверяет и сохраняет. Возвращает список ошибок (пустой = сохранено)."""
+    env_path = config_path.parent / ".env"
+    load_dotenv(env_path)
+    env = read_env(env_path)
+    raw, _ = load_raw(config_path, template)
+    new, env_updates = apply_form(raw, form, env)
+
+    errors = []
+    if not new["proxies"]:
+        errors.append("Добавьте хотя бы один прокси.")
+    if not new["sites"]:
+        errors.append("Добавьте хотя бы один сайт.")
+    for s in new["sites"]:
+        if not s["mirrors"]["main"] and not s["mirrors"].get("backup"):
+            errors.append(f"У сайта «{s['name']}» нет ни одного зеркала.")
+    for p, f in zip(new["proxies"], form.get("proxies") or []):
+        addr = _split_proxy(f.get("address") or "")[0]
+        if addr and not re.fullmatch(r"[^\s:/]+:\d{1,5}", addr):
+            errors.append(f"Прокси {p['id']}: адрес должен быть вида host:port, например core-residential.evomi.com:1000")
+    if errors:
+        return errors
+    try:
+        old_env = dict(os.environ)
+        os.environ.update(env_updates)
+        Config.model_validate(_expand_env(new))
+    except Exception as e:  # noqa: BLE001
+        os.environ.clear()
+        os.environ.update(old_env)
+        return [f"Ошибка в настройках: {e}"]
+    if env_updates:
+        write_env(env_path, env_updates)
+    if config_path.exists():
+        config_path.with_suffix(".yaml.bak").write_text(config_path.read_text(encoding="utf-8"), encoding="utf-8")
+    header = ("# Этот файл можно править на дашборде: страница «Настройки».\n"
+              "# Логины и пароли прокси лежат в .env, здесь только ссылки ${PROXY_…}.\n")
+    config_path.write_text(header + yaml.safe_dump(new, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return []

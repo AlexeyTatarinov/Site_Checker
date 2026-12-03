@@ -9,6 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:8px;align-items:center">
+    {% if not demo %}<a href="/settings">Настройки</a>{% endif %}
     <a href="/export.csv">Скачать CSV</a>
     {% if not demo %}<form method="post" action="/run" style="margin:0">
       <button {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button>

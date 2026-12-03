@@ -12,7 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -21,7 +21,9 @@ from .report import daily_report, frame_label, hour_frames, to_csv
 from .classify import is_proxy_issue
 from .geo import country_info
 from .mapdata import build_map
-from .scheduler import QuickScheduler, ReportWriter, RunManager, Scheduler
+from . import settings as settings_mod
+from .geo import COUNTRIES
+from .scheduler import ConfigError, QuickScheduler, ReportWriter, RunManager, Scheduler
 from .storage import Storage
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -68,7 +70,11 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     @asynccontextmanager
     async def lifespan(_app):
-        if enable_scheduler and not manager.config().demo:
+        try:
+            demo = manager.config().demo
+        except ConfigError:
+            demo = False  # настройки ещё не заполнены: потоки подождут, пока их сохранят
+        if enable_scheduler and not demo:
             scheduler.start()
             quick_scheduler.start()
             report_writer.start()
@@ -78,6 +84,43 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         quick_scheduler.stop()
 
     app = FastAPI(title="Site Checker", dependencies=[Depends(auth)], lifespan=lifespan)
+    @app.exception_handler(ConfigError)
+    def config_error(request: Request, exc: ConfigError):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        return RedirectResponse("/settings", status_code=303)
+
+    config_path = Path(config_path)
+    template_path = config_path.parent / "config.india.yaml"
+
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings_page(request: Request, saved: int = 0):
+        env_path = config_path.parent / ".env"
+        raw, parse_err = settings_mod.load_raw(config_path, template_path)
+        form = settings_mod.to_form(raw, settings_mod.read_env(env_path))
+        problem = parse_err
+        if not problem:
+            try:
+                manager.config()
+            except ConfigError as e:
+                problem = str(e)
+        countries = sorted(((k, v[1]) for k, v in COUNTRIES.items()), key=lambda x: x[1])
+        return TEMPLATES.TemplateResponse(request, "settings.html", {
+            "form": form, "problem": problem, "saved": saved, "countries": countries,
+            "running": manager.running,
+        })
+
+    @app.post("/api/settings")
+    async def settings_save(request: Request):
+        if manager.config_path.exists():
+            try:
+                if manager.config().demo:
+                    raise HTTPException(400, "в демо-режиме настройки не сохраняются")
+            except ConfigError:
+                pass
+        errors = settings_mod.save(config_path, await request.json(), template_path)
+        return {"ok": not errors, "errors": errors}
+
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
     def fmt_time(ts: str | None, tz: ZoneInfo) -> str:
