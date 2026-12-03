@@ -89,7 +89,8 @@ def run_all(
                             storage.add_result(run_id, r, kind)
                             with res_lock:
                                 results.append(r)
-                            log(f"[{r.status.value}] {job.site.id} {job.url} via {job.proxy.id}")
+                            log(f"[{r.status.value}] браузер {job.site.id} {job.url} через {job.proxy.id}"
+                                + (f" — {'; '.join(r.reasons)}" if r.reasons else ""))
                     finally:
                         browser.close()
             except Exception as e:  # noqa: BLE001
@@ -126,9 +127,16 @@ def run_quick(cfg: Config, storage: Storage, log=print, workers: int = 10) -> tu
         geo_cache = {p.id: check_geo(p, cfg.defaults.timeout_s, cfg.defaults.geo_url)
                      for p in {j.proxy.id: j.proxy for j in jobs}.values()}
 
+        for pid, g in geo_cache.items():
+            log(f"прокси {pid}: ip={g.exit_ip} {g.country}/{g.city} совпадает={g.matches_expected} ошибка={g.error}")
+
         def one(job: Job):
             r = quick_check(job, cfg, geo_cache[job.proxy.id])
             storage.add_result(run_id, r, "quick")
+            kb = (r.http.bytes_down or 0) / 1024 if r.http else 0
+            code = r.http.status_code if r.http else None
+            log(f"[{r.status.value}] лёгкая {job.site.id} {job.url} через {job.proxy.id}: HTTP {code}, {kb:.0f} КБ"
+                + (f" — {'; '.join(r.reasons)}" if r.reasons else ""))
             return job, r
 
         with ThreadPoolExecutor(max_workers=workers) as ex:

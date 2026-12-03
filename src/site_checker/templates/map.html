@@ -186,6 +186,7 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
     <div class="dropdown menu" id="moreMenu">
       <a class="dd-item" href="/table">{{ _("table") }}</a>
       {% if not demo %}<a class="dd-item" href="/settings">{{ _("settings") }}</a>{% endif %}
+      {% if not demo %}<a class="dd-item" href="/logs">{{ _("log_menu") }}</a>{% endif %}
       <div class="dd-item" id="advToggle">{{ _("history") }} <span id="advState">{{ _("off") }}</span></div>
       <label class="dd-item adv-only" title="{{ _('upload_reports_hint') }}">{{ _("upload_reports") }}<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
       {% if login_on %}<a class="dd-item" href="/logout">{{ _("logout") }}</a>{% endif %}

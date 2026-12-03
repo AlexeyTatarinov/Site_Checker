@@ -255,6 +255,7 @@ T: dict[str, dict[str, str]] = {
     "quick_btn": {"en": "Quick check", "ru": "Лёгкая проверка", "uk": "Легка перевірка"},
     "quick_btn_hint": {"en": "One round of quick checks now: page HTML only, no screenshots, ~50 KB per mirror. Works while paused.", "ru": "Один круг лёгких проверок сейчас: только HTML страницы, без скриншотов, ~50 КБ на зеркало. Работает и на паузе.", "uk": "Одне коло легких перевірок зараз: лише HTML сторінки, без скриншотів, ~50 КБ на дзеркало. Працює і на паузі."},
     "check_now_hint": {"en": "Full check: opens every mirror in a browser and takes a screenshot, ~3–5 MB per mirror.", "ru": "Полная проверка: каждое зеркало открывается в браузере со скриншотом, ~3–5 МБ на зеркало.", "uk": "Повна перевірка: кожне дзеркало відкривається в браузері зі скриншотом, ~3–5 МБ на дзеркало."},
+    "log_menu": {"en": "Log", "ru": "Журнал", "uk": "Журнал"},
     "pause_btn": {"en": "Pause", "ru": "Пауза", "uk": "Пауза"},
     "resume_btn": {"en": "Resume", "ru": "Продолжить", "uk": "Продовжити"},
     "status_paused": {"en": "auto-checks paused", "ru": "автопроверки на паузе", "uk": "автоперевірки на паузі"},

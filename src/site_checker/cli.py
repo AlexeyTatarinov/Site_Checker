@@ -36,6 +36,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.cmd in ("serve", "run", "quick"):
+        from .logfile import setup_file_log
+
+        logging.info("BraveRave: команда %s, конфиг %s, журнал %s", args.cmd, args.config, setup_file_log(args.data))
 
     if args.cmd == "demo":
         import uvicorn

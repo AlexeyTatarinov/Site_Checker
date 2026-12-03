@@ -436,6 +436,22 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             for r in storage.effective_latest().values()
         ]
 
+    @app.get("/logs", response_class=HTMLResponse)
+    def logs(request: Request):
+        """Журнал программы (последние строки), для разбора ошибок. Только администратору."""
+        from html import escape
+
+        from .logfile import log_path, tail
+
+        text = tail(data_dir) or "(журнал пока пуст / log is empty)"
+        return HTMLResponse(
+            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            "<title>BraveRave log</title><body style='margin:0;background:#0b1020;color:#d6deeb;font:12px/1.5 ui-monospace,monospace'>"
+            f"<div style='padding:10px 14px;background:#111a33;position:sticky;top:0'><a href='/' style='color:#7aa2ff'>←</a> "
+            f"{escape(str(log_path(data_dir)))} · <a href='/logs' style='color:#7aa2ff'>↻</a></div>"
+            f"<pre style='margin:0;padding:12px 14px;white-space:pre-wrap;word-break:break-all'>{escape(text)}</pre>"
+            "<script>scrollTo(0,document.body.scrollHeight)</script>")
+
     @app.get("/healthz", dependencies=[])
     def health():
         return {"ok": True, "running": manager.running}
