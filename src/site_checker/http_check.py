@@ -95,7 +95,7 @@ def fetch_html(url: str, proxy: Proxy, timeout_s: float, max_bytes: int = 512_00
                     status_code=r.status_code,
                     response_time_ms=int((time.monotonic() - t0) * 1000),
                     final_url=str(r.url),
-                    bytes_down=r.num_bytes_downloaded,
+                    bytes_down=max(r.num_bytes_downloaded, len(buf)),  # wire bytes, or at least the page size
                 ),
                 html,
             )

@@ -98,6 +98,9 @@ class Proxy(BaseModel):
         s = self.proxy.strip()
         if not s:
             return self
+        if "://" in s and "@" not in s and s.split("://", 1)[1].count(":") >= 3:
+            # Evomi и др. иногда дают http://host:port:login:password — схема + формат через двоеточие.
+            self.scheme, s = s.split("://", 1)
         if "://" in s:
             u = urlsplit(s)
             self.scheme = u.scheme

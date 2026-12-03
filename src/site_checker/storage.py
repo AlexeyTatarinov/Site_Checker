@@ -147,10 +147,12 @@ class Storage:
         """Трафик лёгких проверок через прокси с момента since: число проверок и байты (оценка снизу)."""
         with self._conn() as c:
             row = c.execute(
-                """SELECT COUNT(*) AS n, SUM(COALESCE(json_extract(details, '$.http.bytes_down'), 0)) AS b
+                """SELECT COUNT(*) AS n, SUM(COALESCE(json_extract(details, '$.http.bytes_down'), 0)) AS b,
+                          COUNT(json_extract(details, '$.http.bytes_down')) AS m
                    FROM results WHERE kind = 'quick' AND ts >= ?""", (since,)).fetchone()
             full = c.execute("SELECT COUNT(*) AS n FROM results WHERE kind != 'quick' AND ts >= ?", (since,)).fetchone()
-            return {"quick": row["n"] or 0, "quick_bytes": int(row["b"] or 0), "browser": full["n"] or 0}
+            return {"quick": row["n"] or 0, "quick_bytes": int(row["b"] or 0), "measured": row["m"] or 0,
+                    "browser": full["n"] or 0}
 
     def time_range(self) -> tuple[str | None, str | None]:
         with self._conn() as c:

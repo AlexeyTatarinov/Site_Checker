@@ -130,6 +130,8 @@ T: dict[str, dict[str, str]] = {
     "set_city_label": {"en": "City on the map (optional)", "ru": "Город на карте (можно пусто)", "uk": "Місто на карті (можна порожнім)"},
     "set_advanced": {"en": "Builder: address, login and password separately", "ru": "Конструктор: адрес, логин и пароль по полям", "uk": "Конструктор: адреса, логін і пароль окремо"},
     "set_isp_code": {"en": "Evomi ISP code (optional)", "ru": "Код ISP Evomi (можно пусто)", "uk": "Код ISP Evomi (можна порожнім)"},
+    "set_traffic_none": {"en": "Last 24 hours: {quick} quick checks, but they ran on an older version that did not measure size yet. The real weight appears after the next check.", "ru": "За последние 24 часа: лёгких проверок {quick}, но они прошли на старой версии, которая ещё не мерила размер. Настоящий вес появится после следующей проверки.", "uk": "За останні 24 години: легких перевірок {quick}, але вони пройшли на старій версії, яка ще не міряла розмір. Справжня вага з’явиться після наступної перевірки."},
+    "ck_if_resumed": {"en": "If resumed", "ru": "Если снять с паузы", "uk": "Якщо зняти з паузи"},
     "set_isp": {"en": "Provider / ISP (optional)", "ru": "Провайдер / ISP (можно пусто)", "uk": "Провайдер / ISP (можна порожнім)"},
     "set_isp_hint": {"en": "If you fill in the Evomi ISP code, _isp-code is added to the password.", "ru": "Если заполнить код ISP Evomi, к паролю добавится _isp-код.", "uk": "Якщо заповнити код ISP Evomi, до пароля додасться _isp-код."},
     "set_address": {"en": "Address host:port", "ru": "Адрес host:port", "uk": "Адреса host:port"},

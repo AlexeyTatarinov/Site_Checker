@@ -156,3 +156,32 @@ def test_raw_line_saved_as_is(tmp_path, monkeypatch):
     assert c.post("/api/settings", json=form).json().get("ok")
     cfg = load_config(tmp_path / "config.yaml")
     assert [p.password for p in cfg.proxies] == ["secret_country-IN", raw.split(":", 3)[3], "pw_country-AR"]
+
+
+def test_scheme_plus_colon_line(tmp_path, monkeypatch):
+    from site_checker.config import Proxy
+
+    p = Proxy(id="x", proxy="http://core-residential.evomi.com:1000:bob:pw_country-AR_city-buenos.aires")
+    assert (p.host, p.port, p.username, p.password) == ("core-residential.evomi.com", 1000, "bob", "pw_country-AR_city-buenos.aires")
+    c = _app(tmp_path, monkeypatch)
+    form = {"proxies": [{"id": "", "country": "AR", "line": "http://core-residential.evomi.com:1000:bob:pw_country-AR"},
+                        {"id": "", "country": "CO", "line": "nonsense-line"}],
+            "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}
+    r = c.post("/api/settings", json=form).json()
+    assert not r.get("ok") and any("CO" in e for e in r["errors"])
+    form["proxies"].pop()
+    assert c.post("/api/settings", json=form).json().get("ok")
+    assert load_config(tmp_path / "config.yaml").proxies[0].password == "pw_country-AR"
+    assert "evomi.com:1000:bob:" in c.get("/settings").text
+
+
+def test_fetch_html_measures_bytes(monkeypatch):
+    import httpx
+
+    from site_checker import http_check
+    from site_checker.config import Proxy
+
+    body = b"<html>" + b"x" * 5000 + b"</html>"
+    monkeypatch.setattr(http_check, "_client", lambda proxy, t: httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=body))))
+    r, html = http_check.fetch_html("https://a.com", Proxy(id="x"), 5)
+    assert r.bytes_down == len(body) and len(html) == len(body)

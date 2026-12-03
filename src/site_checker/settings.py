@@ -62,6 +62,8 @@ def _split_proxy(s: str) -> tuple[str, str, str]:
     s = (s or "").strip()
     if not s:
         return "", "", ""
+    if "://" in s and "@" not in s and s.split("://", 1)[1].count(":") >= 3:
+        s = s.split("://", 1)[1]  # http://host:port:login:password
     if "://" in s:
         from urllib.parse import unquote, urlsplit
 
@@ -299,6 +301,18 @@ def save(config_path: Path, form: dict, template: Path | None = None) -> list[st
         addr = _split_proxy(f.get("address") or "")[0]
         if addr and not re.fullmatch(r"[^\s:/]+:\d{1,5}", addr):
             errors.append(f"Прокси {p['id']}: адрес должен быть вида host:port, например core-residential.evomi.com:1000")
+    for f in form.get("proxies") or []:
+        line = normalize_line(f.get("line") or "")
+        if line:
+            try:
+                from .config import Proxy
+
+                pr = Proxy(id="x", proxy=line)
+                if not (pr.host and pr.port and pr.username and pr.password):
+                    raise ValueError("нет логина или пароля")
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"Прокси {f.get('country') or ''} {f.get('isp') or ''}: строка не разбирается ({e}). "
+                              "Нужен вид host:port:логин:пароль или http://логин:пароль@host:port")
     if errors:
         return errors
     try:
