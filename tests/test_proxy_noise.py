@@ -48,3 +48,22 @@ def test_proxy_hiccup_keeps_last_good_and_viewer_sees_no_proxy_noise(tmp_path):
     assert m["state"] == "ok" and m["proxy_note"] and snap["summary"]["problems"] == 0 and snap["summary"]["proxy"] == 1
     v = hide_proxy_issues(snap)
     assert v["summary"]["proxy"] == 0 and "proxy_note" not in v["links"][0]["mirrors"][0] and v["dots"][0]["proxy_reason"] is None
+
+
+def test_proxy_alert_after_threshold(tmp_path):
+    from site_checker import notify
+
+    cfg = Config.model_validate({**CFG, "schedule": {"proxy_alert_min": 30}})
+    job = cfg.jobs()[0]
+    st = Storage(tmp_path)
+    now = datetime.now(timezone.utc)
+    rid = st.start_run("quick", 1)
+    st.add_result(rid, _res(job, Status.ACCESSIBLE, ["ок"], (now - timedelta(minutes=50)).isoformat(timespec="seconds")), "quick")
+    st.add_result(rid, _res(job, Status.INCONCLUSIVE, ["проблема с прокси: 503"], (now - timedelta(minutes=40)).isoformat(timespec="seconds")), "quick")
+    assert notify.proxy_alerts(cfg, st) == []  # 10 минут сбоя < 30
+    st.add_result(rid, _res(job, Status.INCONCLUSIVE, ["проблема с прокси: 503"], now.isoformat(timespec="seconds")), "quick")
+    a = notify.proxy_alerts(cfg, st)
+    assert len(a) == 1 and a[0]["minutes"] >= 49
+    assert len(notify.check_and_notify(cfg, st)) == 1
+    st.add_result(rid, _res(job, Status.ACCESSIBLE, ["ок"], (now + timedelta(minutes=1)).isoformat(timespec="seconds")), "quick")
+    assert notify.proxy_alerts(cfg, st) == []

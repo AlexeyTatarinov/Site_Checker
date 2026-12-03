@@ -152,7 +152,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         a, _, b = (sch.active_hours or "09:00-21:00").partition("-")
         return {
             "paused": sch.paused, "quick_interval_min": sch.quick_interval_min, "alarm_enabled": sch.alarm_enabled,
-            "alarm_cooldown_min": sch.alarm_cooldown_min, "full_every_h": every, "full_times": ", ".join(sch.times),
+            "alarm_cooldown_min": sch.alarm_cooldown_min, "proxy_alert_min": sch.proxy_alert_min, "full_every_h": every, "full_times": ", ".join(sch.times),
             "limit_hours": bool(sch.active_hours), "active_from": a, "active_to": b, "timezone": sch.timezone,
             "quick_max_kb": dfl.quick_max_kb, "retries": dfl.retries,
             "price_per_gb": cost.price_per_gb, "multiplier": cost.multiplier, "full_mb": cost.full_mb, "quick_kb": cost.quick_kb,
@@ -270,6 +270,10 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             snap["active_hours"] = cfg.schedule.active_hours
         if getattr(request.state, "role", "admin") != "admin":
             hide_proxy_issues(snap)
+        elif not at:
+            from .notify import proxy_alerts
+
+            snap["proxy_alerts"] = proxy_alerts(cfg, storage)
         return snap
 
     @app.get("/api/timeline")

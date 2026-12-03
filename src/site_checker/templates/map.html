@@ -540,6 +540,23 @@ function renderStatusLine() {
   }
   el.innerHTML = parts.join(" · ");
   renderPauseBtn();
+  renderProxyAlerts();
+}
+// Предупреждение администратору: через прокси давно нет данных. Зрителям не приходит.
+function renderProxyAlerts() {
+  let box = document.getElementById("proxyAlerts");
+  const list = (snap && snap.proxy_alerts) || [];
+  if (!list.length) { if (box) box.remove(); return; }
+  if (!box) {
+    box = document.createElement("div"); box.id = "proxyAlerts";
+    box.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);top:120px;z-index:40;max-width:min(680px,calc(100vw - 32px));background:#3a2a06;color:#ffe7a3;border:1px solid #b7791f;border-radius:12px;padding:12px 16px;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.35)";
+    document.body.append(box);
+  }
+  const items = list.map(a => `<li><b>${esc(regionName(a.country) || a.label)}</b> (${esc(a.label)}): ${esc(fmt(L.pa_minutes, { n: a.minutes }))}<br><small style="opacity:.8">${esc(a.reason || "")}</small></li>`).join("");
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:12px"><b>⚠ ${esc(L.pa_title)}</b><button onclick="this.closest('#proxyAlerts').style.display='none'" style="background:none;border:0;color:inherit;cursor:pointer">✕</button></div>
+    <ul style="margin:8px 0;padding-left:18px">${items}</ul><div>${esc(L.pa_check)}</div>
+    <ul style="margin:4px 0 0;padding-left:18px"><li>${esc(L.pa_tip1)}</li><li>${esc(L.pa_tip2)}</li><li>${esc(L.pa_tip3)}</li></ul>
+    <div style="margin-top:6px;opacity:.75">${esc(L.pa_viewers)}</div>`;
 }
 // Кнопка «Пауза / Продолжить» для автопроверок (только администратор).
 function renderPauseBtn() {

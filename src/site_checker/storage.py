@@ -160,6 +160,19 @@ class Storage:
             return {"quick": row["n"] or 0, "quick_bytes": int(row["b"] or 0), "measured": row["m"] or 0,
                     "browser": full["n"] or 0}
 
+    def proxy_health(self) -> dict[str, dict]:
+        """По каждому прокси: время последнего результата, последнего подтверждённого и первого вообще."""
+        with self._conn() as c:
+            rows = c.execute(
+                """SELECT proxy_id, MAX(ts) AS last, MIN(ts) AS first,
+                          MAX(CASE WHEN status != 'Inconclusive' THEN ts END) AS good
+                   FROM results GROUP BY proxy_id""").fetchall()
+            out = {r["proxy_id"]: dict(r) for r in rows}
+            for pid, d in out.items():
+                row = c.execute("SELECT reasons FROM results WHERE proxy_id=? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+                d["reason"] = row["reasons"] if row else ""
+            return out
+
     def time_range(self) -> tuple[str | None, str | None]:
         with self._conn() as c:
             row = c.execute("SELECT MIN(ts) AS a, MAX(ts) AS b FROM results").fetchone()

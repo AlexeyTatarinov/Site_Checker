@@ -267,6 +267,8 @@ def apply_checks(raw: dict, checks: dict) -> list[str]:
         sch["quick_interval_min"] = max(0, int(checks.get("quick_interval_min") or 0))
         sch["alarm_enabled"] = bool(checks.get("alarm_enabled"))
         sch["alarm_cooldown_min"] = max(5, int(checks.get("alarm_cooldown_min") or 60))
+        if "proxy_alert_min" in checks:
+            sch["proxy_alert_min"] = max(0, int(checks.get("proxy_alert_min") or 0))
         every = str(checks.get("full_every_h") or "0")
         if every == "custom":
             sch["times"] = [t.strip() for t in str(checks.get("full_times") or "").replace(";", ",").split(",") if t.strip()]

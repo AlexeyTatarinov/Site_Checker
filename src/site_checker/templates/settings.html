@@ -65,6 +65,11 @@ details.adv summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 
       <div class="ckcost" id="costAlarm"></div>
     </div>
     <div class="ckrow">
+      <div class="ckname">{{ _("ck_proxy_alert") }}</div>
+      <div class="ckctl"><select id="ckProxyAlert">{% for m in [15, 30, 60, 120, 0] %}<option value="{{ m }}" {% if checks.proxy_alert_min == m %}selected{% endif %}>{{ m if m else _("ck_off") }}</option>{% endfor %}{% if checks.proxy_alert_min not in [15, 30, 60, 120, 0] %}<option value="{{ checks.proxy_alert_min }}" selected>{{ checks.proxy_alert_min }}</option>{% endif %}</select> {{ _("ck_min") }} · <span class="hint">{{ _("ck_proxy_alert_hint") }}</span></div>
+      <div class="ckcost">—</div>
+    </div>
+    <div class="ckrow">
       <div class="ckname">{{ _("ck_full") }}</div>
       <div class="ckctl"><select id="ckFull">
           <option value="0" {% if checks.full_every_h == "0" %}selected{% endif %}>{{ _("ck_full_off") }}</option>
@@ -291,7 +296,7 @@ $("#save").onclick = async () => {
   }));
   const checks = {
     paused: $("#ckPaused").checked, quick_interval_min: +$("#ckQuick").value, quick_max_kb: +$("#ckKb").value,
-    retries: +$("#ckRetries").value, alarm_enabled: $("#ckAlarm").checked, alarm_cooldown_min: +$("#ckCooldown").value,
+    retries: +$("#ckRetries").value, alarm_enabled: $("#ckAlarm").checked, alarm_cooldown_min: +$("#ckCooldown").value, proxy_alert_min: +$("#ckProxyAlert").value,
     full_every_h: $("#ckFull").value, full_times: $("#ckTimes").value, limit_hours: $("#ckLimit").checked,
     active_from: $("#ckFrom").value, active_to: $("#ckTo").value, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     price_per_gb: +$("#ckPrice").value, multiplier: +$("#ckMult").value,

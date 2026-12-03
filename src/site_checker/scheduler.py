@@ -87,6 +87,12 @@ class RunManager:
         self.quick_running = True
         try:
             _, bad = run_quick(cfg, self.storage, log=log.info)
+            try:
+                from .notify import check_and_notify
+
+                check_and_notify(cfg, self.storage)
+            except Exception:  # noqa: BLE001
+                log.exception("проверка предупреждений о прокси упала")
             if manual or not cfg.schedule.alarm_enabled:
                 return
             cooldown = timedelta(minutes=cfg.schedule.alarm_cooldown_min)
