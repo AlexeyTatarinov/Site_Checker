@@ -7,3 +7,9 @@ config.yaml
 __pycache__
 *.egg-info
 .pytest_cache
+backup
+before-restore-*
+demo
+tools
+deploy/.env
+*.zip

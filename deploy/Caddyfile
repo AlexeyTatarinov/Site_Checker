@@ -1,0 +1,9 @@
+# Домен берётся из deploy/.env (DOMAIN=...). Сертификат https Caddy получает и продлевает сам.
+# Нет своего домена? Подойдёт бесплатный вида 203-0-113-10.sslip.io (цифры = IP сервера через дефис).
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+	# Служебные страницы, которые снаружи не нужны.
+	@hidden path /docs* /redoc* /openapi.json
+	respond @hidden 404
+}

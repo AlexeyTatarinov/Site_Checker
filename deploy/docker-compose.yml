@@ -1,0 +1,46 @@
+# BraveRave на VPS: программа + Caddy (автоматический https-сертификат Let's Encrypt).
+# Ставится скриптом deploy/install.sh, подробно в deploy/README.md.
+#
+# Обе службы работают в сети самого сервера (network_mode: host):
+#  - программа слушает только 127.0.0.1:8000, из интернета напрямую до неё не достучаться;
+#  - Caddy слушает 80/443 и передаёт запросы программе. Так программа видит настоящий адрес
+#    посетителя (для блокировки подбора пароля) и понимает, что вход идёт по https.
+name: braverave
+
+services:
+  app:
+    build:
+      context: ..
+    image: braverave:latest
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: ${TZ:-UTC}
+    volumes:
+      # config.yaml, .env (пароли), data/ (база, скриншоты, отчёты), backup/: всё на диске сервера,
+      # переживает обновления и пересборку.
+      - ${STATE_DIR:-/srv/braverave}:/srv/braverave
+    shm_size: "1gb"          # Chromium падает при маленькой /dev/shm
+    mem_limit: ${APP_MEM_LIMIT:-1500m}
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DOMAIN: ${DOMAIN:?укажите DOMAIN в deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # сертификаты: не удалять, иначе Let's Encrypt может временно отказать
+      - caddy_config:/config
+    depends_on: [app]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  caddy_data:
+  caddy_config:

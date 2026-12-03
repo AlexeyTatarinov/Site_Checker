@@ -92,7 +92,7 @@ class Storage:
         shot = r.browser.screenshot
         if shot:
             try:
-                shot = str(Path(shot).resolve().relative_to(self.data_dir.resolve()))
+                shot = Path(shot).resolve().relative_to(self.data_dir.resolve()).as_posix()
             except ValueError:
                 pass
         with self._lock, self._conn() as c:
@@ -185,7 +185,7 @@ class Storage:
             shot = r.browser.screenshot
             if shot:
                 try:
-                    shot = str(Path(shot).resolve().relative_to(self.data_dir.resolve()))
+                    shot = Path(shot).resolve().relative_to(self.data_dir.resolve()).as_posix()
                 except ValueError:
                     pass
             rows.append((

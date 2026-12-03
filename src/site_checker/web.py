@@ -551,6 +551,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     def shot(path: str):
         # Отдаём только картинки из папки скриншотов: база, журнал и ключ сессий рядом, их не показываем.
         base = storage.screens_dir.resolve()
+        path = path.replace("\\", "/")  # пути из базы, перенесённой с Windows
         rel = path[len("screenshots/"):] if path.startswith("screenshots/") else path
         f = (base / rel).resolve()
         if base not in f.parents or not f.is_file() or f.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):

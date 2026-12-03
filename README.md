@@ -131,22 +131,17 @@ site-checker serve        # дашборд на http://localhost:8000 + пров
 
 ## Перенос на VPS
 
-Подойдёт любой VPS с Ubuntu 24.04 и Docker. Для старта хватит 2 vCPU и 4 GB RAM.
+Всё для сервера лежит в папке [`deploy/`](deploy/README.md): Docker, Caddy с автоматическим https,
+установка одной командой, ночные архивы, обновление и откат. Перенос с Windows: `export-for-vps.bat`
+собирает архив (настройки, пароли, база, скриншоты), на сервере его разворачивает `deploy/restore.sh`.
+Что обсудить с сисадмином: [docs/SYSADMIN.md](docs/SYSADMIN.md).
 
 ```bash
-git clone https://github.com/AlexeyTatarinov/Site_Checker.git && cd Site_Checker
-cp config.example.yaml config.yaml && cp .env.example .env   # заполнить, обязательно DASHBOARD_PASSWORD
-docker compose up -d --build
+git clone https://github.com/AlexeyTatarinov/Site_Checker.git /opt/braverave && cd /opt/braverave
+sudo ./deploy/install.sh /root/braverave-....zip
 ```
 
-Дашборд будет доступен на `http://<IP сервера>:8000`. Чтобы открыть его по своему домену с HTTPS,
-направьте домен на сервер и запустите:
-
-```bash
-DOMAIN=checker.example.com docker compose --profile https up -d --build
-```
-
-Чтобы перенести историю с компьютера, скопируйте папку `data/` на сервер.
+Архив вручную на любом компьютере: `site-checker backup` (и `site-checker restore файл.zip`).
 
 ## Правила «правильной страницы»
 

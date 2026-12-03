@@ -10,3 +10,5 @@ data/
 demo/
 backup/
 tools/
+deploy/.env
+before-restore-*/
