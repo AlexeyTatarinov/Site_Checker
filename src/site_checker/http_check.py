@@ -61,6 +61,9 @@ def _check_geo_once(proxy: Proxy, timeout_s: float, geo_url: str) -> GeoResult:
         msg = str(e)
         if "407" in msg:
             return GeoResult(error="прокси отклонил логин/пароль (HTTP 407)")
+        if any(code in msg for code in ("410", "412")):
+            # Похоже, так Evomi отказывает, когда под заданные город и провайдера (isp) сейчас нет ни одного IP.
+            return GeoResult(error=f"провайдер прокси не дал IP, скорее всего нет адресов под этот город и ISP ({msg[:80]})")
         return GeoResult(error=f"прокси не отвечает: {msg[:200]}")
     except Exception as e:  # noqa: BLE001
         return GeoResult(error=f"{type(e).__name__}: {e}")
