@@ -210,6 +210,7 @@ body.viewer .stage { height: calc(100vh - 60px); height: calc(100dvh - 60px); }
     <div class="dropdown menu" id="moreMenu">
       <a class="dd-item" href="/table">{{ _("table") }}</a>
       {% if not demo %}<a class="dd-item" href="/settings">{{ _("settings") }}</a>{% endif %}
+      {% if not demo %}<a class="dd-item" href="/domains">{{ _("dm_menu") }}{% if domain_proposals %} <b style="color:var(--partial,#fbbf24)">· {{ domain_proposals }}</b>{% endif %}</a>{% endif %}
       {% if not demo %}<a class="dd-item" href="/logs">{{ _("log_menu") }}</a>{% endif %}
       <div class="dd-item" id="advToggle">{{ _("history") }} <span id="advState">{{ _("off") }}</span></div>
       <label class="dd-item adv-only" title="{{ _('upload_reports_hint') }}">{{ _("upload_reports") }}<input type="file" id="files" accept=".json,application/json" multiple hidden></label>

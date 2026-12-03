@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import Config, Schedule, load_config
+from .mirror_changes import apply_changes
 from .runner import run_all, run_quick
 from .classify import PROXY_ISSUE_PREFIXES
 from .storage import Storage
@@ -46,10 +47,12 @@ class RunManager:
         self.last_error: str | None = None
 
     def config(self) -> Config:
+        """config.yaml + применённые админом замены доменов (страница «Домены») поверх него."""
         try:
-            return load_config(self.config_path)
+            cfg = load_config(self.config_path)
         except Exception as e:  # noqa: BLE001
             raise ConfigError(str(e)) from e
+        return apply_changes(cfg, self.storage.active_mirror_changes())
 
     def start(self, trigger: str) -> bool:
         if self.config().demo:

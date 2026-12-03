@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Slack · BraveRave{% endblock %}
+{% block head %}<style>
+.guide { max-width: 760px; } .guide h1 { margin-bottom: 12px; } .guide h2 { margin-top: 22px; }
+.guide td { white-space: normal; } .guide code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.guide blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--card); }
+.guide li { margin: 4px 0; }
+</style>{% endblock %}
+{% block body %}
+<p><a href="/domains">← {{ _("dm_title") }}</a> · <a href="/domains/manifest.yaml" target="_blank">manifest.yaml</a></p>
+<div class="guide card">{{ body }}</div>
+{% endblock %}

@@ -106,6 +106,7 @@ details.adv summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 
 
 <div class="card">
   <h2>{{ _("set_sites") }}</h2>
+  {% if domain_applied %}<p class="hint" style="margin:0 0 10px"><a href="/domains">{{ _("dm_set_note", n=domain_applied) }}</a></p>{% endif %}
   <div id="sites"></div>
   <button type="button" class="btn2" id="addSite">{{ _("set_add_site") }}</button>
 </div>

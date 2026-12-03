@@ -231,6 +231,24 @@ class MapSettings(BaseModel):
     highlight: list[str] = Field(default_factory=list)
 
 
+class SlackSettings(BaseModel):
+    """Канал Slack, где команда пишет о замене доменов. По умолчанию выключено.
+
+    Токен (xoxb-… бота или xoxp-… личный) лежит только в .env как SLACK_TOKEN, сюда не пишется.
+    Из Slack приходят только ПРЕДЛОЖЕНИЯ замен, применяет их админ на странице «Домены».
+    """
+
+    enabled: bool = False
+    # ID канала: последняя часть ссылки на канал (C0123ABCD).
+    channel: str = ""
+    # Как часто читать канал, секунд.
+    poll_interval_s: int = Field(default=60, ge=20, le=3600)
+    # При самом первом запуске разобрать сообщения за последние N часов (0 = только новые).
+    backfill_hours: float = Field(default=24, ge=0, le=24 * 30)
+    # Брать только сообщения этих людей (Slack user ID, U…). Пусто = от всех.
+    only_users: list[str] = Field(default_factory=list)
+
+
 class Config(BaseModel):
     defaults: Defaults = Field(default_factory=Defaults)
     schedule: Schedule = Field(default_factory=Schedule)
@@ -238,6 +256,7 @@ class Config(BaseModel):
     cost: CostSettings = Field(default_factory=CostSettings)
     # Демо-режим: данные сгенерированы, реальные проверки отключены.
     demo: bool = False
+    slack: SlackSettings = Field(default_factory=SlackSettings)
     proxies: list[Proxy]
     sites: list[Site]
 

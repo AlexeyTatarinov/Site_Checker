@@ -26,6 +26,8 @@ from markupsafe import Markup, escape
 from . import auth, i18n, tunnel
 from . import settings as settings_mod
 from .geo import COUNTRIES
+from .mirror_changes import ingest, propose
+from . import slack_watch
 from .scheduler import ConfigError, QuickScheduler, ReportWriter, RunManager, Scheduler
 from .logfile import mask, scrub
 from .storage import Storage
@@ -77,6 +79,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     scheduler = Scheduler(manager)
     quick_scheduler = QuickScheduler(manager)
     report_writer = ReportWriter(manager)
+    slack_watcher = slack_watch.SlackWatcher(manager)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -88,7 +91,9 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             scheduler.start()
             quick_scheduler.start()
             report_writer.start()
+            slack_watcher.start()  # пока Slack выключен в настройках, поток просто спит
         yield
+        slack_watcher.stop()
         report_writer.stop()
         scheduler.stop()
         quick_scheduler.stop()
@@ -181,7 +186,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     def proxy_secrets(cfg) -> list[str]:
         """Пароли прокси из настроек: их вырезаем из всего, что уходит на страницы."""
-        return [p.password for p in cfg.proxies if p.password]
+        return [p.password for p in cfg.proxies if p.password] + ([slack_watch.token()] if slack_watch.token() else [])
 
     def render(request: Request, name: str, ctx: dict):
         lang = request.state.lang
@@ -283,6 +288,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                 problem = str(e)
         countries = sorted(((k, v[1]) for k, v in COUNTRIES.items()), key=lambda x: x[1])
         return render(request, "settings.html", {
+            "domain_applied": len(storage.active_mirror_changes()),
             "form": form, "problem": problem, "saved": saved, "countries": countries,
             "running": manager.running,
             "checks": checks_form(raw),
@@ -375,6 +381,8 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             "css": STATUS_CSS,
             "ru": STATUS_RU,
             "t": lambda ts: t_html(ts, tz),
+            "domain_proposals": storage.count_proposed(),
+            "domain_applied": len(storage.active_mirror_changes()),
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -590,6 +598,254 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             f"{escape(str(log_path(data_dir)))} · <a href='/logs' style='color:#7aa2ff'>↻</a></div>"
             f"<pre style='margin:0;padding:12px 14px;white-space:pre-wrap;word-break:break-all'>{escape(text)}</pre>"
             "<script>scrollTo(0,document.body.scrollHeight)</script>")
+
+    # --- Домены: предложения замен из Slack и вставок, применяет только админ ---
+    def domains_ctx(cfg, tz, text: str = "", preview=None, msg: str | None = None, err: str | None = None) -> dict:
+        changes = storage.mirror_changes()
+        raw_cfg = load_config_raw()
+        applied_from = {}
+        for c in storage.active_mirror_changes():
+            if c["action"] == "replace":
+                applied_from[c["new_url"]] = c["old_url"]
+        mirrors = []
+        for st in cfg.sites:
+            mirrors.append({"site": st, "rows": [(u, r, applied_from.get(u)) for u, r in st.mirror_list()]})
+        brand_mirrors = sorted({u.rstrip("/") for st in cfg.sites for u, _ in st.mirror_list()})
+        from urllib.parse import urlsplit as _us
+
+        from .mirror_changes import _brand_of_host, brands as _brands
+
+        known = _brands(cfg)
+        opts = {}
+        for c in changes:
+            if c["status"] == "proposed" and c["action"] in ("add", "replace"):
+                b = _brand_of_host(_us(c["new_url"]).hostname or "", known)
+                opts[c["id"]] = [u for u in brand_mirrors if b and _brand_of_host(_us(u).hostname or "", known) is b]
+        sl = cfg.slack
+        return {
+            "changes": changes, "opts": opts,
+            "proposed": [c for c in changes if c["status"] == "proposed"],
+            "journal": [c for c in changes if c["status"] != "proposed"],
+            "reserve": [c for c in changes if c["status"] == "applied" and c["kind"] in ("reserve", "crm")],
+            "mirrors": mirrors, "all_mirrors": brand_mirrors,
+            "text": text, "preview": preview, "msg": msg, "err": err,
+            "slack": sl, "slack_token_set": bool(slack_watch.token()),
+            "slack_error": slack_watcher.last_error if sl.enabled else None,
+            "slack_poll": slack_watcher.last_poll.isoformat(timespec="seconds") if slack_watcher.last_poll else None,
+            "probe_kb": cfg.defaults.quick_max_kb, "raw_ok": raw_cfg is not None,
+            "t": lambda ts: t_html(ts, tz),
+        }
+
+    def load_config_raw():
+        raw, err = settings_mod.load_raw(config_path)
+        return None if err else raw
+
+    SLACK_DIR = Path(__file__).parent / "slack"
+
+    @app.get("/domains/manifest.yaml")
+    def domains_manifest():
+        return Response((SLACK_DIR / "manifest.yaml").read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+
+    @app.get("/domains/guide", response_class=HTMLResponse)
+    def domains_guide(request: Request):
+        """Пошаговая инструкция подключения Slack (docs/SLACK.md), простым HTML."""
+        import html as _h
+        import re as _re
+
+        def inline(t: str) -> str:
+            t = _h.escape(t)
+            t = _re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+            t = _re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
+            return _re.sub(r"(https?://[^\s<)]+)", r'<a href="\1" target="_blank" rel="noopener noreferrer">\1</a>', t)
+
+        out, lst, table = [], None, False
+        # склеиваем перенесённые строки: продолжение абзаца или пункта списка без маркера в начале
+        lines: list[str] = []
+        for ln in (SLACK_DIR / "GUIDE.md").read_text(encoding="utf-8").splitlines():
+            starts_new = not ln.strip() or _re.match(r"^\s*(#|[-*]\s|\d+\.\s|\||>)", ln)
+            if lines and lines[-1].strip() and not starts_new and not lines[-1].lstrip().startswith(("#", "|")):
+                lines[-1] = lines[-1].rstrip() + " " + ln.strip()
+            else:
+                lines.append(ln)
+        for line in lines:
+            m_ol, m_ul = _re.match(r"^\d+\.\s+(.*)", line), _re.match(r"^[-*]\s+(.*)", line)
+            kind = "ol" if m_ol else "ul" if m_ul else None
+            if lst and kind != lst:
+                out.append(f"</{lst}>")
+                lst = None
+            if table and not line.startswith("|"):
+                out.append("</table>")
+                table = False
+            if kind:
+                if not lst:
+                    out.append(f"<{kind}>")
+                    lst = kind
+                out.append(f"<li>{inline((m_ol or m_ul).group(1))}</li>")
+            elif line.startswith("|"):
+                cells = [c.strip() for c in line.strip("|").split("|")]
+                if all(set(c) <= {"-", " ", ":"} for c in cells):
+                    continue
+                if not table:
+                    out.append("<table>")
+                    table = True
+                out.append("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in cells) + "</tr>")
+            elif line.startswith("#"):
+                lvl = min(len(line) - len(line.lstrip("#")), 3)
+                out.append(f"<h{lvl}>{inline(line.lstrip('#').strip())}</h{lvl}>")
+            elif line.startswith(">"):
+                out.append(f"<blockquote>{inline(line.lstrip('> '))}</blockquote>")
+            elif line.strip():
+                out.append(f"<p>{inline(line)}</p>")
+        if lst:
+            out.append(f"</{lst}>")
+        if table:
+            out.append("</table>")
+        body = Markup("\n".join(out))
+        return render(request, "guide.html", {"body": body})
+
+    @app.get("/mirrors")
+    def mirrors_old():
+        return RedirectResponse("/domains", status_code=303)
+
+    @app.get("/domains", response_class=HTMLResponse)
+    def domains_page(request: Request, msg: str | None = None, err: str | None = None):
+        cfg = manager.config()
+        tz = ZoneInfo(cfg.schedule.timezone)
+        return render(request, "domains.html", {**common(cfg, tz), **domains_ctx(cfg, tz, msg=msg, err=err)})
+
+    @app.post("/domains/paste", response_class=HTMLResponse)
+    def domains_paste(request: Request, text: str = Form("", max_length=50_000), action: str = Form("preview")):
+        cfg = manager.config()
+        if action == "propose" and text.strip():
+            ingest(cfg, storage, text, "manual")
+            return RedirectResponse("/domains", status_code=303)
+        tz = ZoneInfo(cfg.schedule.timezone)
+        return render(request, "domains.html", {**common(cfg, tz), **domains_ctx(cfg, tz, text=text, preview=propose(cfg, text))})
+
+    def _change(cid: int) -> dict:
+        ch = storage.mirror_change(cid)
+        if not ch:
+            raise HTTPException(404)
+        return ch
+
+    def _now_iso() -> str:
+        return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    @app.post("/domains/{cid}/apply")
+    def domains_apply(cid: int, target: str = Form("", max_length=2000)):
+        ch = _change(cid)
+        if ch["status"] != "proposed":
+            return RedirectResponse("/domains", status_code=303)
+        fields = {"status": "applied", "decided_at": _now_iso()}
+        if ch["action"] in ("add", "replace") and target:
+            # админ выбрал: добавить как новое зеркало или заменить конкретное старое
+            if target == "add":
+                fields.update(action="add", old_url=None)
+            else:
+                cfg = manager.config()
+                if target not in {u.rstrip("/") for st in cfg.sites for u, _ in st.mirror_list()}:
+                    raise HTTPException(400, "unknown mirror")
+                fields.update(action="replace", old_url=target, sites="")
+        storage.update_mirror_change(cid, **fields)
+        log.info("Домены: применено %s %s → %s", ch["action"], ch["old_url"] or "", ch["new_url"])
+        return RedirectResponse("/domains", status_code=303)
+
+    @app.post("/domains/{cid}/reject")
+    def domains_reject(cid: int):
+        ch = _change(cid)
+        if ch["status"] in ("proposed", "unresolved"):
+            storage.update_mirror_change(cid, status="rejected", decided_at=_now_iso())
+        return RedirectResponse("/domains", status_code=303)
+
+    @app.post("/domains/{cid}/undo")
+    def domains_undo(cid: int):
+        ch = _change(cid)
+        new = {"applied": "reverted", "reverted": "applied"}.get(ch["status"])
+        if new:
+            storage.update_mirror_change(cid, status=new, decided_at=_now_iso())
+            log.info("Домены: %s %s → %s", "откат" if new == "reverted" else "возврат", ch["old_url"] or "", ch["new_url"])
+        return RedirectResponse("/domains", status_code=303)
+
+    @app.post("/domains/{cid}/probe")
+    def domains_probe(cid: int):
+        """Одна лёгкая проверка нового домена (только HTML) через прокси подходящей страны."""
+        import re as _re
+
+        from .http_check import fetch_html
+
+        ch = _change(cid)
+        cfg = manager.config()
+        country = next((w for w in (ch["label"] or "").split() if len(w) == 2 and w.isupper()), None)
+        sites = [x for x in (ch["sites"] or "").split(",") if x] or [st.id for st in cfg.sites if any(
+            u.rstrip("/") == ch["old_url"] for u, _ in st.mirror_list())]
+        pids = [pid for st in cfg.sites if st.id in sites for pid in st.proxies] or [p.id for p in cfg.proxies]
+        proxies = [cfg.proxy(pid) for pid in dict.fromkeys(pids)]
+        proxy = next((p for p in proxies if country and p.country.upper() == country), proxies[0] if proxies else None)
+        if proxy is None:
+            storage.update_mirror_change(cid, probe="нет прокси для проверки")
+            return RedirectResponse("/domains", status_code=303)
+        http, html = fetch_html(ch["new_url"] + "/", proxy, cfg.defaults.timeout_s, cfg.defaults.quick_max_kb * 1024)
+        m = _re.search(r"<title[^>]*>(.*?)</title>", html or "", _re.I | _re.S)
+        via = proxy.label() if hasattr(proxy, "label") else proxy.id
+        if http.status_code is None:
+            res = f"не открылся через {via}: {mask(http.error or '', proxy_secrets(cfg))[:160]}"
+        else:
+            kb = round((http.bytes_down or len(html or "")) / 1024)
+            title = f" · «{m.group(1).strip()[:60]}»" if m else ""
+            res = f"HTTP {http.status_code} · {kb} КБ{title} · через {via}"
+        storage.update_mirror_change(cid, probe=f"{_now_iso()[:16].replace('T', ' ')} UTC · {res}")
+        return RedirectResponse("/domains", status_code=303)
+
+    @app.post("/domains/slack")
+    def domains_slack(enabled: str = Form(""), channel: str = Form("", max_length=40), token: str = Form("", max_length=300),
+                      poll_interval_s: int = Form(60), backfill_hours: float = Form(24)):
+        import re as _re
+        from urllib.parse import quote
+
+        channel = channel.strip().upper()
+        token = token.strip()
+        if channel and not _re.fullmatch(r"[CGD][A-Z0-9]{6,20}", channel):
+            return RedirectResponse("/domains?err=" + quote("ID канала выглядит как C0123ABCD"), status_code=303)
+        if token and not _re.fullmatch(r"xox[bp]-[A-Za-z0-9-]{10,}", token):
+            return RedirectResponse("/domains?err=" + quote("Токен должен начинаться с xoxb- или xoxp-"), status_code=303)
+        raw, perr = settings_mod.load_raw(config_path)
+        if perr:
+            return RedirectResponse("/domains?err=" + quote(perr), status_code=303)
+        raw["slack"] = {**(raw.get("slack") or {}), "enabled": bool(enabled) and bool(channel), "channel": channel,
+                        "poll_interval_s": max(20, min(3600, poll_interval_s)),
+                        "backfill_hours": max(0.0, min(720.0, backfill_hours))}
+        settings_mod._write_config(config_path, raw)
+        if token:
+            settings_mod.write_env(config_path.parent / ".env", {slack_watch.TOKEN_ENV: token})
+        slack_watcher.kick()
+        log.info("Slack: настройки сохранены (канал %s, %s)", channel or "—", "включено" if raw["slack"]["enabled"] else "выключено")
+        return RedirectResponse("/domains?msg=saved", status_code=303)
+
+    @app.post("/domains/slack/test")
+    def domains_slack_test():
+        from urllib.parse import quote
+
+        sl = manager.config().slack
+        if not slack_watch.token() or not sl.channel:
+            return RedirectResponse("/domains?err=" + quote("Сначала сохраните ID канала и токен"), status_code=303)
+        try:
+            ok = slack_watch.test_connection(slack_watch.token(), sl.channel)
+        except Exception as e:  # noqa: BLE001
+            return RedirectResponse("/domains?err=" + quote(f"Slack: {mask(str(e), [slack_watch.token()])}"), status_code=303)
+        return RedirectResponse("/domains?msg=" + quote(f"Slack: {ok}"), status_code=303)
+
+    @app.post("/api/mirror-changes")
+    async def api_mirror_changes(request: Request):
+        """Для Telegram-бота и интеграций: {"text": "...", "source": "telegram", "ref": "...", "author": "..."}.
+        Только создаёт предложения, ничего не применяет."""
+        body = await json_body(request)
+        text = str(body.get("text") or "")[:50_000]
+        if not text.strip():
+            raise HTTPException(400, "text required")
+        res = ingest(manager.config(), storage, text, str(body.get("source") or "api")[:30],
+                     (str(body["ref"])[:100] if body.get("ref") else None), (str(body.get("author") or "")[:100] or None))
+        return [{"action": p.action, "old": p.old_url, "new": p.new_url, "sites": p.sites, "label": p.label,
+                 "proposed": p.ok, "problem": p.problem} for p in res]
 
     @app.get("/healthz", dependencies=[])
     def health():

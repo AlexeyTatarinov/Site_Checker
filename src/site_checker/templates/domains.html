@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}{{ _("dm_title") }} · BraveRave{% endblock %}
+{% block head %}
+<style>
+.dm textarea, .dm input[type=text], .dm input[type=password], .dm input[type=number], .dm select {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px;
+}
+.dm textarea { width: 100%; min-height: 110px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.dm .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dm .btn2 { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.dm .btn3 { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.dm td { white-space: normal; }
+.dm td.u { word-break: break-all; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.dm .kind { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.dm .k-replace, .dm .k-add { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.dm .k-reserve, .dm .k-crm { color: var(--unknown); background: var(--unknown-bg); }
+.dm .acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dm .acts form { margin: 0; }
+.dm .acts button { padding: 5px 10px; font-size: 13px; }
+.dm .probe { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.dm .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.dm label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.dm .msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
+.dm small.m { color: var(--muted); }
+@media (max-width: 700px) { .dm table, .dm tbody, .dm tr, .dm td { display: block; } .dm tr { border-bottom: 1px solid var(--line); padding: 6px 0; } .dm th { display: none; } .dm td { border: 0; padding: 3px 4px; } }
+</style>
+{% endblock %}
+{% block body %}
+<div class="dm">
+<header>
+  <div>
+    <h1><a href="/" style="color:inherit">{{ _("back_to_map") }}</a> · {{ _("dm_title") }}</h1>
+    <div class="muted" style="max-width:760px">{{ _("dm_intro") }}</div>
+  </div>
+  <div class="row">{% include "partials/langs.html" %}<a href="/settings">{{ _("settings") }}</a></div>
+</header>
+
+{% if msg %}<div class="msg ok">{{ _("dm_slack_saved") if msg == "saved" else msg }}</div>{% endif %}
+{% if err %}<div class="msg bad">{{ err }}</div>{% endif %}
+
+<div class="card">
+  <h2>{{ _("dm_proposals") }}{% if proposed %} · {{ proposed | length }}{% endif %}</h2>
+  {% if proposed %}
+  <div class="scroll"><table>
+    <tr><th></th><th>{{ _("dm_now") }}</th><th>{{ _("dm_was") }}</th><th>{{ _("dm_sites") }}</th><th>{{ _("dm_source") }}</th><th></th></tr>
+    {% for c in proposed %}
+    <tr>
+      <td><span class="kind k-{{ c.action }}">{{ _("dm_act_" + c.action) }}</span>{% if c.label %}<br><small class="m">{{ c.label }}</small>{% endif %}</td>
+      <td class="u">{{ c.new_url }}{% if c.probe %}<div class="probe">{{ c.probe }}</div>{% endif %}</td>
+      <td class="u">{% if c.action in ("add", "replace") %}
+        <select name="target" form="ap{{ c.id }}" aria-label="{{ _('dm_was') }}">
+          <option value="add" {% if c.action == "add" %}selected{% endif %}>{{ _("dm_as_new") }}</option>
+          {% for u in opts.get(c.id, []) %}<option value="{{ u }}" {% if u == c.old_url %}selected{% endif %}>{{ _("dm_replace", url=u) }}</option>{% endfor %}
+        </select>{% else %}—{% endif %}</td>
+      <td>{{ (c.sites or "").replace(",", ", ") or "—" }}</td>
+      <td>{{ t(c.ts) }}<br><small class="m">{{ c.source }}{% if c.link %} · <a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ _("dm_open_msg") }}</a>{% endif %}</small></td>
+      <td><div class="acts">
+        <form method="post" action="/domains/{{ c.id }}/apply" id="ap{{ c.id }}"><button>{{ _("dm_apply") }}</button></form>
+        {% if c.kind == "live" %}<form method="post" action="/domains/{{ c.id }}/probe"><button class="btn2" title="{{ _('dm_probe_hint', kb=probe_kb) }}">{{ _("dm_probe") }}</button></form>{% endif %}
+        <form method="post" action="/domains/{{ c.id }}/reject"><button class="btn3">{{ _("dm_reject") }}</button></form>
+      </div></td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% if proposed | selectattr("kind", "ne", "live") | list %}<p class="muted" style="font-size:12px;margin:8px 0 0">{{ _("dm_reserve_note") }}</p>{% endif %}
+  {% else %}<div class="muted">{{ _("dm_no_proposals") }}</div>{% endif %}
+</div>
+
+<div class="card">
+  <h2>{{ _("dm_paste") }}</h2>
+  <form method="post" action="/domains/paste" style="display:grid;gap:8px">
+    <textarea name="text" placeholder="{{ _('dm_paste_ph') }}">{{ text }}</textarea>
+    <div class="row">
+      <button name="action" value="preview" class="btn2">{{ _("dm_preview") }}</button>
+      <button name="action" value="propose">{{ _("dm_propose") }}</button>
+    </div>
+  </form>
+  {% if preview is not none %}
+  <div class="scroll" style="margin-top:12px"><table>
+    <tr><th>{{ _("dm_found") }}</th><th>{{ _("dm_was") }}</th><th>{{ _("dm_now") }}</th><th>{{ _("dm_sites") }}</th><th></th></tr>
+    {% for p in preview %}
+    <tr>
+      <td><span class="kind k-{{ p.action }}">{{ _("dm_act_" + p.action) }}</span>{% if p.label %} <small class="m">{{ p.label }}</small>{% endif %}</td>
+      <td class="u">{{ p.old_url or "" }}</td><td class="u">{{ p.new_url or p.raw }}</td>
+      <td>{{ p.sites | join(", ") }}</td>
+      <td>{% if p.ok %}<span class="badge ok">✓</span>{% else %}<span class="badge bad">{{ p.problem }}</span>{% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="5" class="muted">{{ _("dm_nothing") }}</td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>{{ _("dm_slack") }}</h2>
+  <p style="margin:0 0 10px">
+  {% if not slack.enabled %}<span class="badge unknown">{{ _("off") }}</span> <span class="muted">{{ _("dm_slack_off") }}</span>
+  {% elif slack_error %}<span class="badge bad">{{ _("dm_slack_err") }}</span> {{ slack_error }}
+  {% elif slack_poll %}<span class="badge ok">{{ _("on") }}</span> <span class="muted">{{ _("dm_slack_on", ch=slack.channel, t="") }}{{ t(slack_poll) }}</span>
+  {% else %}<span class="badge unknown">{{ _("on") }}</span> <span class="muted">{{ _("dm_slack_wait") }}</span>{% endif %}
+  </p>
+  <form method="post" action="/domains/slack" autocomplete="off">
+    <div class="grid">
+      <label class="f">{{ _("dm_slack_channel") }}<input type="text" name="channel" value="{{ slack.channel }}" placeholder="C0123ABCD" maxlength="40"></label>
+      <label class="f">{{ _("dm_slack_token") }}<input type="password" name="token" value="" placeholder="{{ _('dm_slack_token_set') if slack_token_set else 'xoxb-…' }}" maxlength="300" autocomplete="new-password"></label>
+      <label class="f">{{ _("dm_slack_interval") }}<input type="number" name="poll_interval_s" value="{{ slack.poll_interval_s }}" min="20" max="3600"></label>
+      <label class="f">{{ _("dm_slack_backfill") }}<input type="number" name="backfill_hours" value="{{ slack.backfill_hours | round(0) | int }}" min="0" max="720"></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label class="row" style="color:var(--text)"><input type="checkbox" name="enabled" value="1" {% if slack.enabled %}checked{% endif %}> {{ _("dm_slack_enabled") }}</label>
+      <button>{{ _("dm_slack_save") }}</button>
+      <button class="btn2" formaction="/domains/slack/test">{{ _("dm_slack_test") }}</button>
+      <a href="/domains/guide">{{ _("dm_slack_guide") }}</a>
+    </div>
+    <p class="muted" style="font-size:12px;margin:8px 0 0">{{ _("dm_slack_note") }}</p>
+  </form>
+</div>
+
+<div class="card">
+  <h2>{{ _("dm_current") }}</h2>
+  <div class="scroll"><table>
+    {% for g in mirrors %}
+      <tr class="group"><td colspan="2">{{ g.site.label }}</td></tr>
+      {% for u, role, was in g.rows %}
+        <tr><td class="u">{{ u }}{% if was %} <small class="m">· {{ _("dm_changed", url=was) }}</small>{% endif %}</td><td class="muted">{{ _("dm_main") if role == "main" else _("dm_backup") }}</td></tr>
+      {% endfor %}
+    {% endfor %}
+  </table></div>
+</div>
+
+{% if reserve %}
+<div class="card">
+  <h2>{{ _("dm_reserve_list") }}</h2>
+  <div class="scroll"><table>
+    {% for c in reserve %}<tr><td><span class="kind k-{{ c.action }}">{{ _("dm_act_" + c.action) }}</span></td><td class="u">{{ c.new_url }}</td><td class="muted">{{ c.label }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>{{ _("dm_journal") }}</h2>
+  <div class="scroll"><table>
+    <tr><th>{{ _("dm_when") }}</th><th>{{ _("dm_source") }}</th><th></th><th>{{ _("dm_was") }} → {{ _("dm_now") }}</th><th>{{ _("dm_status") }}</th><th></th></tr>
+    {% for c in journal %}
+    <tr>
+      <td>{{ t(c.decided_at or c.ts) }}</td>
+      <td>{{ c.source }}{% if c.link %} · <a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ _("dm_open_msg") }}</a>{% endif %}</td>
+      <td>{% if c.action in ("replace", "add", "reserve", "crm") %}<span class="kind k-{{ c.action }}">{{ _("dm_act_" + c.action) }}</span>{% endif %}</td>
+      <td class="u" title="{{ c.message }}">{% if c.old_url %}{{ c.old_url }} → {% endif %}{{ c.new_url }}</td>
+      <td>{% set css_map = {"applied": "ok", "rejected": "unknown", "reverted": "unknown", "unresolved": "bad"} %}
+        <span class="badge {{ css_map.get(c.status, 'unknown') }}">{{ _("dm_st_" + c.status) }}</span>{% if c.problem %} <small class="m">{{ c.problem }}</small>{% endif %}</td>
+      <td>{% if c.status in ("applied", "reverted") %}<form method="post" action="/domains/{{ c.id }}/undo" style="margin:0"><button class="btn3" style="padding:4px 10px">{{ _("dm_undo") if c.status == "applied" else _("dm_redo") }}</button></form>{% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="6" class="muted">{{ _("dm_empty") }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+</div>
+{% endblock %}

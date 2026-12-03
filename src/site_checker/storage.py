@@ -44,6 +44,27 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE INDEX IF NOT EXISTS ix_results_key ON results(site_id, mirror, page, proxy_id, id);
 CREATE INDEX IF NOT EXISTS ix_results_run ON results(run_id);
+CREATE TABLE IF NOT EXISTS mirror_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    action TEXT NOT NULL DEFAULT 'replace', -- replace | add | reserve | crm | none
+    kind TEXT NOT NULL DEFAULT 'live',      -- live | reserve | crm
+    sites TEXT,                       -- id сайтов через запятую (пусто = все, где есть старое зеркало)
+    label TEXT,                       -- «AR main», «резерв (main)»
+    old_url TEXT,
+    new_url TEXT,
+    status TEXT NOT NULL,             -- proposed | applied | rejected | reverted | unresolved | ignored
+    problem TEXT,                     -- почему не понял (для unresolved)
+    probe TEXT,                       -- результат пробной лёгкой проверки нового домена
+    source TEXT NOT NULL,             -- slack | manual | api
+    source_ref TEXT,                  -- ts сообщения в Slack, чтобы не разобрать дважды
+    link TEXT,                        -- ссылка на сообщение в Slack
+    message TEXT,
+    author TEXT,
+    decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_mirror_changes_ref ON mirror_changes(source, source_ref);
+CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 """
 
 
@@ -258,3 +279,66 @@ class Storage:
     def run_results(self, run_id: int) -> list[dict]:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM results WHERE run_id=? ORDER BY id", (run_id,))]
+
+    # --- замены зеркал (см. mirror_changes.py) ---
+    def add_mirror_change(self, *, action, kind, sites, label, old_url, new_url, status, problem, source,
+                          source_ref, message, author=None, ts: str | None = None, link: str | None = None) -> int:
+        with self._lock, self._conn() as c:
+            cur = c.execute(
+                """INSERT INTO mirror_changes(ts, action, kind, sites, label, old_url, new_url, status, problem,
+                   source, source_ref, link, message, author) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (ts or _now(), action, kind, sites, label, old_url, new_url, status, problem,
+                 source, source_ref, link, message, author),
+            )
+            return int(cur.lastrowid)
+
+    def seen_source_ref(self, source: str, ref: str) -> bool:
+        with self._conn() as c:
+            return c.execute("SELECT 1 FROM mirror_changes WHERE source=? AND source_ref=? LIMIT 1",
+                             (source, ref)).fetchone() is not None
+
+    def open_change_keys(self) -> set[tuple[str, str, str]]:
+        """Предложения, которые уже ждут решения или применены: второй раз их не предлагаем."""
+        with self._conn() as c:
+            return {(r["action"], r["old_url"] or "", r["new_url"] or "") for r in c.execute(
+                "SELECT action, old_url, new_url FROM mirror_changes WHERE status IN ('proposed','applied')")}
+
+    def active_mirror_changes(self) -> list[dict]:
+        with self._conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM mirror_changes WHERE status='applied' ORDER BY id")]
+
+    def mirror_changes(self, statuses: tuple[str, ...] | None = None, n: int = 300) -> list[dict]:
+        with self._conn() as c:
+            if statuses:
+                marks = ",".join("?" * len(statuses))
+                rows = c.execute(f"SELECT * FROM mirror_changes WHERE status IN ({marks}) ORDER BY id DESC LIMIT ?",
+                                 (*statuses, n))
+            else:
+                rows = c.execute("SELECT * FROM mirror_changes WHERE status != 'ignored' ORDER BY id DESC LIMIT ?", (n,))
+            return [dict(r) for r in rows]
+
+    def count_proposed(self) -> int:
+        with self._conn() as c:
+            return int(c.execute("SELECT COUNT(*) FROM mirror_changes WHERE status='proposed'").fetchone()[0])
+
+    def mirror_change(self, cid: int) -> dict | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM mirror_changes WHERE id=?", (cid,)).fetchone()
+            return dict(r) if r else None
+
+    def update_mirror_change(self, cid: int, **fields) -> None:
+        allowed = {"status", "action", "old_url", "sites", "probe", "decided_at"}
+        sets = {k: v for k, v in fields.items() if k in allowed}
+        if not sets:
+            return
+        with self._lock, self._conn() as c:
+            c.execute(f"UPDATE mirror_changes SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), cid))
+
+    def kv_get(self, k: str) -> str | None:
+        with self._conn() as c:
+            r = c.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+            return r["v"] if r else None
+
+    def kv_set(self, k: str, v: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("INSERT INTO kv(k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))

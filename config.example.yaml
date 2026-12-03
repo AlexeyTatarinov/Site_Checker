@@ -38,6 +38,16 @@ defaults:
     - "checking your browser"
     - "captcha"
 
+# Канал Slack, где команда пишет о замене доменов. По умолчанию выключено.
+# Из Slack приходят только предложения, применяет их админ на странице «Домены и Slack».
+# Токен (xoxb-… бота) хранится в .env как SLACK_TOKEN. Инструкция: docs/SLACK.md.
+# slack:
+#   enabled: true
+#   channel: C0123456789         # ID канала (внизу окна с названием канала)
+#   poll_interval_s: 60          # как часто читать канал
+#   backfill_hours: 24           # при первом запуске разобрать сообщения за N часов назад
+#   only_users: []               # брать сообщения только этих людей (ID вида U…)
+
 # Прокси. Формат: host:port:user:pass (как выдаёт провайдер),
 # или host:port, или http://user:pass@host:port. Пусто = без прокси.
 proxies:
