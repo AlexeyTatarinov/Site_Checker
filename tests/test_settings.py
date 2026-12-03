@@ -85,8 +85,8 @@ def test_evomi_isp_suffix():
 def test_copy_proxy_with_other_isp(tmp_path, monkeypatch):
     c = _app(tmp_path, monkeypatch, env="PROXY_INDIA=core-residential.evomi.com:1000:u:pw_country-IN\n")
     form = {"proxies": [
-        {"id": "india-1", "country": "IN", "isp": "Jio", "address": "core-residential.evomi.com:1000", "username": "u"},
-        {"id": "", "copy_from": "india-1", "country": "IN", "isp": "Airtel", "address": "core-residential.evomi.com:1000", "username": "u"},
+        {"id": "india-1", "country": "IN", "isp": "Jio", "isp_code": "jio", "address": "core-residential.evomi.com:1000", "username": "u"},
+        {"id": "", "copy_from": "india-1", "country": "IN", "isp": "Airtel", "isp_code": "airtel", "address": "core-residential.evomi.com:1000", "username": "u"},
     ], "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}
     r = c.post("/api/settings", json=form).json()
     assert r["ok"], r
@@ -128,3 +128,31 @@ def test_active_hours_overnight():
     assert s.is_active(datetime(2026, 1, 1, 5, 0, tzinfo=timezone.utc))
     assert not s.is_active(datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc))
     assert not Schedule(paused=True).is_active(datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc))
+
+
+def test_raw_line_saved_as_is(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch)
+    raw = "core-residential.evomi.com:1000:bob:pw_country-AR_city-buenos.aires_isp-telecom"
+    form = {
+        "proxies": [{"id": "india-1", "country": "IN", "isp": "Jio", "address": "h.example:1000", "username": "u"},
+                    {"id": "", "country": "AR", "isp": "Telecom", "city": "Buenos Aires", "line": "  " + raw + " "},
+                    {"id": "", "country": "AR", "isp": "Claro", "line": "bob:pw_country-AR@core-residential.evomi.com:1000"}],
+        "sites": [{"id": "s", "name": "S", "title": "", "main": "https://a.com", "backup": "", "proxies": []}],
+    }
+    r = c.post("/api/settings", json=form)
+    assert r.json().get("ok"), r.text
+    env = (tmp_path / ".env").read_text()
+    assert raw in env and "http://bob:pw_country-AR@core-residential.evomi.com:1000" in env
+    cfg = load_config(tmp_path / "config.yaml")
+    assert [p.password for p in cfg.proxies] == ["secret_country-IN", raw.split(":", 3)[3], "pw_country-AR"]
+    assert [p.isp for p in cfg.proxies] == ["Jio", "Telecom", "Claro"]
+    # повторное сохранение без изменений ничего в строках не меняет
+    html = c.get("/settings").text
+    assert "pw_country-AR" not in html
+    ids = [p.id for p in cfg.proxies]
+    form["proxies"] = [{"id": ids[0], "country": "IN", "isp": "Jio", "address": "h.example:1000", "username": "u"},
+                       {"id": ids[1], "country": "AR", "isp": "Telecom", "address": "core-residential.evomi.com:1000", "username": "bob"},
+                       {"id": ids[2], "country": "AR", "isp": "Claro", "address": "core-residential.evomi.com:1000", "username": "bob"}]
+    assert c.post("/api/settings", json=form).json().get("ok")
+    cfg = load_config(tmp_path / "config.yaml")
+    assert [p.password for p in cfg.proxies] == ["secret_country-IN", raw.split(":", 3)[3], "pw_country-AR"]

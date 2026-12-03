@@ -13,6 +13,11 @@ textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consol
 .item .del { position: absolute; top: 8px; right: 8px; background: transparent; color: var(--bad); padding: 2px 8px; }
 .item .copy { position: absolute; top: 8px; right: 44px; background: transparent; color: var(--accent); padding: 2px 8px; font-size: 12px; }
 .item h3 { margin: 0 0 10px; font-size: 14px; }
+.item.proxy { padding-top: 26px; }
+.prow { display: grid; gap: 10px; grid-template-columns: minmax(150px, 200px) minmax(120px, 170px) minmax(120px, 170px) 1fr; }
+@media (max-width: 800px) { .prow { grid-template-columns: 1fr 1fr; } .prow .pline { grid-column: 1 / -1; } }
+details.adv { margin-top: 8px; }
+details.adv summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 12px; }
 .btn2 { background: transparent; color: var(--accent); border: 1px dashed var(--accent); }
 .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
 .msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-line; }
@@ -89,7 +94,7 @@ textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consol
 
 <div class="card">
   <h2>{{ _("set_proxies") }}</h2>
-  <p class="hint" style="margin:0 0 10px">{{ _("set_proxies_hint") }}</p>
+  <p class="hint" style="margin:0 0 10px">{{ _("set_lines_hint") }}</p>
   <div id="proxies"></div>
   <button type="button" class="btn2" id="addProxy">{{ _("set_add_proxy") }}</button>
 </div>
@@ -127,21 +132,27 @@ textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consol
   <div class="item proxy">
     <button type="button" class="del" title="{{ _('set_delete') }}">✕</button>
     <button type="button" class="copy" title="{{ _('set_copy_hint') }}">⧉ {{ _("set_copy") }}</button>
-    <h3>{{ _("set_proxies") }}</h3>
     <input type="hidden" name="id"><input type="hidden" name="copy_from">
-    <div class="grid">
+    <div class="prow">
       <label class="f">{{ _("set_country") }}
         <select name="country">
           <option value="">{{ _("set_no_country") }}</option>
           {% for code, name in countries %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}
         </select></label>
-      <label class="f">{{ _("set_city") }}<input name="city" placeholder="Delhi"></label>
-      <label class="f">{{ _("set_isp") }}<input name="isp" placeholder="Jio"></label>
-      <label class="f">{{ _("set_address") }}<input name="address" placeholder="core-residential.evomi.com:1000" autocomplete="off"></label>
-      <label class="f">{{ _("set_login") }}<input name="username" autocomplete="off"></label>
-      <label class="f">{{ _("set_password") }}<input name="password" type="password" autocomplete="new-password"></label>
+      <label class="f">{{ _("set_isp_label") }}<input name="isp" placeholder="Jio"></label>
+      <label class="f">{{ _("set_city_label") }}<input name="city" placeholder="Delhi"></label>
+      <label class="f pline">{{ _("set_line") }}<input name="line" autocomplete="off" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:12px"></label>
     </div>
-    <p class="hint">{{ _("set_direct_hint") }} {{ _("set_isp_hint") }}</p>
+    <details class="adv">
+      <summary>{{ _("set_advanced") }}</summary>
+      <div class="grid" style="margin-top:8px">
+        <label class="f">{{ _("set_address") }}<input name="address" placeholder="core-residential.evomi.com:1000" autocomplete="off"></label>
+        <label class="f">{{ _("set_login") }}<input name="username" autocomplete="off"></label>
+        <label class="f">{{ _("set_password") }}<input name="password" type="password" autocomplete="new-password"></label>
+        <label class="f">{{ _("set_isp_code") }}<input name="isp_code" placeholder="jio" autocomplete="off"></label>
+      </div>
+      <p class="hint">{{ _("set_direct_hint") }} {{ _("set_isp_hint") }}</p>
+    </details>
   </div>
 </template>
 
@@ -173,21 +184,24 @@ const CT = { day: {{ _("ck_day") | tojson }}, month: {{ _("ck_month") | tojson }
   guess: {{ _("ck_src_guess") | tojson }}, trial: {{ _("ck_trial") | tojson }}, perAlarm: {{ _("ck_row_alarm") | tojson }},
   h: {{ _("ck_h") | tojson }}, d: {{ _("ck_d") | tojson }} };
 const fmtS = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
-const T = {pwSaved: {{ _("set_pw_saved") | tojson }}, addFirst: {{ _("set_add_proxy_first") | tojson }}, saving: {{ _("set_saving") | tojson }}, serverErr: {{ _("set_server_err") | tojson }}};
+const T = {pwSaved: {{ _("set_pw_saved") | tojson }}, lineSaved: {{ _("set_line_saved") | tojson }}, addFirst: {{ _("set_add_proxy_first") | tojson }}, saving: {{ _("set_saving") | tojson }}, serverErr: {{ _("set_server_err") | tojson }}};
 const $ = (s, el = document) => el.querySelector(s);
 const proxiesEl = $("#proxies"), sitesEl = $("#sites");
 
 function addProxy(p = {}) {
   const el = $("#tplProxy").content.firstElementChild.cloneNode(true);
   $("[name=id]", el).value = p.id || "";
-  $("[name=country]", el).value = p.country === undefined ? "IN" : (p.country || "");
+  $("[name=country]", el).value = p.country === undefined ? "" : (p.country || "");
   $("[name=city]", el).value = p.city || "";
   $("[name=isp]", el).value = p.isp || "";
   $("[name=copy_from]", el).value = p.copy_from || "";
   $("[name=address]", el).value = p.address || "";
   $("[name=username]", el).value = p.username || "";
+  $("[name=isp_code]", el).value = p.isp_code || "";
+  $("[name=isp_code]", el).addEventListener("input", e => e.target.dataset.dirty = "1");
   const pw = $("[name=password]", el);
   pw.placeholder = p.has_password ? T.pwSaved : "";
+  $("[name=line]", el).placeholder = p.preview ? T.lineSaved + " " + p.preview : "host:port:login:password";
   $("[name=address]", el).addEventListener("change", e => {
     const v = e.target.value.trim(), parts = v.split(":");
     if (!v.includes("://") && parts.length >= 4) {
@@ -206,7 +220,7 @@ function addProxy(p = {}) {
     const src = $("[name=id]", el).value || $("[name=copy_from]", el).value;
     addProxy({ country: $("[name=country]", el).value, city: $("[name=city]", el).value, isp: "",
       address: $("[name=address]", el).value, username: $("[name=username]", el).value,
-      has_password: !!src || !!pw.value, copy_from: src });
+      has_password: !!src || !!pw.value, copy_from: src, preview: "" });
     const fresh = proxiesEl.lastElementChild;
     if (!src && pw.value) $("[name=password]", fresh).value = pw.value;
     refreshChecks(); $("[name=isp]", fresh).focus();
@@ -266,6 +280,8 @@ $("#save").onclick = async () => {
     id: $("[name=id]", el).value, copy_from: $("[name=copy_from]", el).value, isp: $("[name=isp]", el).value,
     country: $("[name=country]", el).value, city: $("[name=city]", el).value,
     address: $("[name=address]", el).value, username: $("[name=username]", el).value, password: $("[name=password]", el).value,
+    line: $("[name=line]", el).value,
+    ...($("[name=isp_code]", el).dataset.dirty ? { isp_code: $("[name=isp_code]", el).value } : {}),
     _key: el.dataset.key,
   }));
   const sites = [...sitesEl.querySelectorAll(".site")].map(el => ({

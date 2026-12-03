@@ -73,6 +73,15 @@ def _split_proxy(s: str) -> tuple[str, str, str]:
     return s, "", ""
 
 
+def normalize_line(s: str) -> str:
+    """Строка прокси из генератора как есть. Меняем только запись user:pass@host:port → http://user:pass@host:port,
+    чтобы программа её поняла; сам логин и пароль не трогаем."""
+    s = (s or "").strip()
+    if s and "://" not in s and "@" in s:
+        s = "http://" + s
+    return s
+
+
 _ISP_RE = re.compile(r"_isp-.*?(?=_[a-z]+-|$)")
 
 
@@ -105,9 +114,13 @@ def to_form(raw: dict, env: dict[str, str]) -> dict:
         if m:
             val = env.get(m.group(1), "")
         addr, user, pw = _split_proxy(val)
+        code = re.search(r"_isp-(.*?)(?=_[a-z]+-|$)", pw or "")
         proxies.append({
             "id": p.get("id", ""), "country": p.get("country", ""), "city": p.get("city", ""), "isp": p.get("isp", ""),
             "address": addr, "username": user, "has_password": bool(pw),
+            "isp_code": code.group(1) if code else "",
+            # Подсказка в поле «строка»: всё, кроме пароля (пароль на странице не показываем).
+            "preview": ":".join(x for x in (addr, user, "••••••" if pw else "") if x),
         })
     sites = []
     for s in raw.get("sites") or []:
@@ -149,10 +162,11 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
             taken.add(pid)
         else:
             pid = _slug(f"{country}-{city}" if city else f"{country or 'proxy'}-{i + 1}", "proxy", taken)
+        old = old_proxies.get(f.get("id")) or {}
+        line = normalize_line(f.get("line") or "")
         addr, user, pw = _split_proxy(f.get("address") or "")
         user = (f.get("username") or "").strip() or user
         pw = (f.get("password") or "").strip() or pw
-        old = old_proxies.get(f.get("id")) or {}
         item = {k: v for k, v in old.items() if k in ("lat", "lon")}
         item.update({"id": pid, "country": country})
         if city:
@@ -160,18 +174,24 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
         isp = (f.get("isp") or "").strip()
         if isp:
             item["isp"] = isp
-        if not addr:
+        prev = str(old.get("proxy") or "")
+        m = _ENV_REF.match(prev.strip())
+        if line:
+            # Строка из генератора провайдера: сохраняем как есть, ничего не дописываем.
+            var = m.group(1) if m else env_name(pid)
+            env_updates[var] = line
+            item["proxy"] = "${" + var + "}"
+        elif not addr:
             item["proxy"] = ""
         else:
-            prev = str(old.get("proxy") or "")
-            m = _ENV_REF.match(prev.strip())
             if not pw:  # пароль не меняли: берём прежний (или у прокси, с которого сделана копия)
                 src = old if old else (old_proxies.get(f.get("copy_from")) or {})
                 sp = str(src.get("proxy") or "")
                 sm = _ENV_REF.match(sp.strip())
                 _, _, pw = _split_proxy(env.get(sm.group(1), "") if sm else sp)
-            if "evomi" in addr.lower() and pw:
-                pw = evomi_isp(pw, isp)
+            code = f.get("isp_code")
+            if code is not None and pw:  # код ISP Evomi трогаем, только если его меняли в конструкторе
+                pw = evomi_isp(pw, code)
             var = m.group(1) if m else env_name(pid)  # прежнее имя строки в .env, если было
             env_updates[var] = ":".join(x for x in (addr, user, pw) if x) if user else addr
             item["proxy"] = "${" + var + "}"
