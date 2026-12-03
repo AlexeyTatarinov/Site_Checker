@@ -36,7 +36,7 @@ def test_save_keeps_password_and_env_name(tmp_path, monkeypatch):
     form = {
         "proxies": [{"id": "india-1", "country": "IN", "city": "", "address": "h.example:1000", "username": "u2", "password": ""}],
         "sites": [{"id": "s", "name": "S", "title": "Brand", "main": "a.com\nhttps://b.com/", "backup": "", "proxies": ["india-1"]},
-                  {"id": "", "name": "New site", "title": "", "main": "https://n.com", "backup": "https://n2.com", "proxies": []}],
+                  {"id": "", "name": "New site", "title": "", "main": "https://n.com", "backup": "https://n2.com", "proxies": ["india-1"]}],
     }
     r = c.post("/api/settings", json=form).json()
     assert r["ok"], r
@@ -86,8 +86,8 @@ def test_copy_proxy_with_other_isp(tmp_path, monkeypatch):
     c = _app(tmp_path, monkeypatch, env="PROXY_INDIA=core-residential.evomi.com:1000:u:pw_country-IN\n")
     form = {"proxies": [
         {"id": "india-1", "country": "IN", "isp": "Jio", "isp_code": "jio", "address": "core-residential.evomi.com:1000", "username": "u"},
-        {"id": "", "copy_from": "india-1", "country": "IN", "isp": "Airtel", "isp_code": "airtel", "address": "core-residential.evomi.com:1000", "username": "u"},
-    ], "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}
+        {"id": "", "_key": "new-1", "copy_from": "india-1", "country": "IN", "isp": "Airtel", "isp_code": "airtel", "address": "core-residential.evomi.com:1000", "username": "u"},
+    ], "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": ["india-1", "new-1"]}]}
     r = c.post("/api/settings", json=form).json()
     assert r["ok"], r
     cfg = load_config(tmp_path / "config.yaml")
@@ -135,9 +135,10 @@ def test_raw_line_saved_as_is(tmp_path, monkeypatch):
     raw = "core-residential.evomi.com:1000:bob:pw_country-AR_city-buenos.aires_isp-telecom"
     form = {
         "proxies": [{"id": "india-1", "country": "IN", "isp": "Jio", "address": "h.example:1000", "username": "u"},
-                    {"id": "", "country": "AR", "isp": "Telecom", "city": "Buenos Aires", "line": "  " + raw + " "},
-                    {"id": "", "country": "AR", "isp": "Claro", "line": "bob:pw_country-AR@core-residential.evomi.com:1000"}],
-        "sites": [{"id": "s", "name": "S", "title": "", "main": "https://a.com", "backup": "", "proxies": []}],
+                    {"id": "", "_key": "new-1", "country": "AR", "isp": "Telecom", "city": "Buenos Aires", "line": "  " + raw + " "},
+                    {"id": "", "_key": "new-2", "country": "AR", "isp": "Claro", "line": "bob:pw_country-AR@core-residential.evomi.com:1000"}],
+        "sites": [{"id": "s", "name": "S", "title": "", "main": "https://a.com", "backup": "", "proxies": ["india-1"]},
+                  {"id": "", "name": "LatAm", "title": "", "main": "https://b.com", "backup": "", "proxies": ["new-1", "new-2"]}],
     }
     r = c.post("/api/settings", json=form)
     assert r.json().get("ok"), r.text
@@ -146,6 +147,7 @@ def test_raw_line_saved_as_is(tmp_path, monkeypatch):
     cfg = load_config(tmp_path / "config.yaml")
     assert [p.password for p in cfg.proxies] == ["secret_country-IN", raw.split(":", 3)[3], "pw_country-AR"]
     assert [p.isp for p in cfg.proxies] == ["Jio", "Telecom", "Claro"]
+    assert cfg.sites[0].proxies == ["india-1"] and cfg.sites[1].proxies == [p.id for p in cfg.proxies[1:]]
     # повторное сохранение без изменений ничего в строках не меняет
     html = c.get("/settings").text
     assert "pw_country-AR" not in html
@@ -153,9 +155,11 @@ def test_raw_line_saved_as_is(tmp_path, monkeypatch):
     form["proxies"] = [{"id": ids[0], "country": "IN", "isp": "Jio", "address": "h.example:1000", "username": "u"},
                        {"id": ids[1], "country": "AR", "isp": "Telecom", "address": "core-residential.evomi.com:1000", "username": "bob"},
                        {"id": ids[2], "country": "AR", "isp": "Claro", "address": "core-residential.evomi.com:1000", "username": "bob"}]
+    form["sites"][1]["id"], form["sites"][1]["proxies"] = cfg.sites[1].id, ids[1:]
     assert c.post("/api/settings", json=form).json().get("ok")
     cfg = load_config(tmp_path / "config.yaml")
     assert [p.password for p in cfg.proxies] == ["secret_country-IN", raw.split(":", 3)[3], "pw_country-AR"]
+    assert cfg.sites[0].proxies == ["india-1"] and cfg.sites[1].proxies == ids[1:]
 
 
 def test_scheme_plus_colon_line(tmp_path, monkeypatch):
@@ -164,9 +168,9 @@ def test_scheme_plus_colon_line(tmp_path, monkeypatch):
     p = Proxy(id="x", proxy="http://core-residential.evomi.com:1000:bob:pw_country-AR_city-buenos.aires")
     assert (p.host, p.port, p.username, p.password) == ("core-residential.evomi.com", 1000, "bob", "pw_country-AR_city-buenos.aires")
     c = _app(tmp_path, monkeypatch)
-    form = {"proxies": [{"id": "", "country": "AR", "line": "http://core-residential.evomi.com:1000:bob:pw_country-AR"},
+    form = {"proxies": [{"id": "", "_key": "new-0", "country": "AR", "line": "http://core-residential.evomi.com:1000:bob:pw_country-AR"},
                         {"id": "", "country": "CO", "line": "nonsense-line"}],
-            "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}
+            "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": ["new-0"]}]}
     r = c.post("/api/settings", json=form).json()
     assert not r.get("ok") and any("CO" in e for e in r["errors"])
     form["proxies"].pop()
@@ -185,3 +189,11 @@ def test_fetch_html_measures_bytes(monkeypatch):
     monkeypatch.setattr(http_check, "_client", lambda proxy, t: httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=body))))
     r, html = http_check.fetch_html("https://a.com", Proxy(id="x"), 5)
     assert r.bytes_down == len(body) and len(html) == len(body)
+
+
+def test_site_without_proxies_is_an_error(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch)
+    form = {"proxies": [{"id": "india-1", "country": "IN", "address": "h.example:1000", "username": "u"}],
+            "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}
+    r = c.post("/api/settings", json=form).json()
+    assert not r["ok"] and "S" in r["errors"][0]

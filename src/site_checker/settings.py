@@ -155,6 +155,7 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
     old_sites = {s.get("id"): s for s in raw.get("sites") or []}
     env_updates: dict[str, str] = {}
     taken: set[str] = set()
+    key_map: dict[str, str] = {}  # ключ прокси в форме (у новых "new-3") → его id в config.yaml
     proxies = []
     for i, f in enumerate(form.get("proxies") or []):
         country = (f.get("country") or "").strip().upper()
@@ -198,6 +199,8 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
             env_updates[var] = ":".join(x for x in (addr, user, pw) if x) if user else addr
             item["proxy"] = "${" + var + "}"
         proxies.append(item)
+        key_map[f.get("_key") or f.get("id") or pid] = pid
+        key_map[pid] = pid
 
     ids = [p["id"] for p in proxies]
     staken: set[str] = set()
@@ -219,7 +222,10 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
             pages[0]["expect_title_contains"] = title
         else:
             pages[0].pop("expect_title_contains", None)
-        sel = [p for p in (f.get("proxies") or []) if p in ids] or list(ids)
+        if "proxies" in f:  # ровно то, что отмечено в форме
+            sel = list(dict.fromkeys(key_map[k] for k in f["proxies"] if k in key_map))
+        else:
+            sel = list(old.get("proxies") or ids)
         item = {k: v for k, v in old.items() if k not in ("id", "name", "mirrors", "pages", "proxies")}
         mirrors = {"main": main}
         if backup:
@@ -295,6 +301,8 @@ def save(config_path: Path, form: dict, template: Path | None = None) -> list[st
     if not new["sites"]:
         errors.append("Добавьте хотя бы один сайт.")
     for s in new["sites"]:
+        if not s["proxies"]:
+            errors.append(f"У сайта «{s['name']}» не отмечен ни один прокси (раздел «Проверять через прокси»).")
         if not s["mirrors"]["main"] and not s["mirrors"].get("backup"):
             errors.append(f"У сайта «{s['name']}» нет ни одного зеркала.")
     for p, f in zip(new["proxies"], form.get("proxies") or []):

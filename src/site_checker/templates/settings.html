@@ -243,10 +243,9 @@ function refreshChecks() {
   sitesEl.querySelectorAll(".site").forEach(s => {
     const box = $(".chk", s);
     const prev = box.dataset.init ? JSON.parse(box.dataset.init) : null;
-    // Новый прокси по умолчанию включён во всех сайтах: каждое зеркало проверяется через каждого провайдера.
-    const seen = new Set(box.children.length ? [...box.querySelectorAll("input")].map(i => i.value) : (prev || []));
+    // Новый прокси по умолчанию не отмечен: галки ставятся вручную у нужных сайтов.
     const checked = new Set(box.children.length ? [...box.querySelectorAll("input:checked")].map(i => i.value) : (prev || []));
-    box.innerHTML = list.map(p => `<label><input type="checkbox" value="${p.key}" ${checked.has(p.key) || !seen.has(p.key) ? "checked" : ""}> ${p.label}</label>`).join("") || `<span class="hint">${T.addFirst}</span>`;
+    box.innerHTML = list.map(p => `<label><input type="checkbox" value="${p.key}" ${checked.has(p.key) ? "checked" : ""}> ${p.label}</label>`).join("") || `<span class="hint">${T.addFirst}</span>`;
     delete box.dataset.init;
   });
 }
