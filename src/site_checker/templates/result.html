@@ -1,54 +1,54 @@
 {% extends "base.html" %}
-{% block title %}{{ r.url }} · Site Checker{% endblock %}
+{% block title %}{{ r.url }} · BraveRave{% endblock %}
 {% block body %}
 <header>
   <div>
-    <h1><span class="badge {{ css[r.status] }}">{{ ru[r.status] }}</span> {{ r.url }}</h1>
-    <div class="muted">{{ r.site_id }} · {{ "основное" if r.mirror_role == "main" else "запасное" }} зеркало · {{ r.proxy_country }} / {{ r.proxy_city }} ({{ r.proxy_id }}) · {{ t(r.ts) }}</div>
+    <h1><span class="badge {{ css[r.status] }}">{{ _(r.status) }}</span> {{ r.url }}</h1>
+    <div class="muted">{{ r.site_id }} · {{ _("main") if r.mirror_role == "main" else _("backup") }} {{ _("rs_mirror") }} · {{ r.proxy_country }} / {{ r.proxy_city }} ({{ r.proxy_id }}) · {{ t(r.ts) }}</div>
   </div>
-  <div style="display:flex;gap:12px"><a href="/">← карта</a><a href="/table">все зеркала</a></div>
+  <div style="display:flex;gap:12px">{% include "partials/langs.html" %}<a href="/">{{ _("back_to_map") }}</a><a href="/table">{{ _("rs_all_mirrors") }}</a></div>
 </header>
 
-{% if r.kind == "quick" %}<div class="card muted">Это быстрая проверка: только HTML страницы, без браузера и скриншота. Скриншот появится после проверки в браузере (она запускается автоматически по тревоге).</div>{% endif %}
+{% if r.kind == "quick" %}<div class="card muted">{{ _("rs_quick_note") }}</div>{% endif %}
 <div class="card">
-  <h2>Почему такой итог</h2>
+  <h2>{{ _("rs_why") }}</h2>
   <div class="reason">{{ r.reasons or "—" }}</div>
 </div>
 
 <div class="card">
-  <h2>Детали</h2>
+  <h2>{{ _("rs_details") }}</h2>
   <dl>
-    <dt>Выходной IP прокси</dt><dd>{{ d.geo.exit_ip or "—" }} → {{ d.geo.country or "?" }} / {{ d.geo.city or "?" }}{% if d.geo.matches_expected == false %} <span class="badge bad">не то гео</span>{% endif %}{% if d.geo.error %} <span class="badge bad">{{ d.geo.error }}</span>{% endif %}</dd>
-    <dt>HTTP</dt><dd>{{ d.http.status_code or d.http.error or "—" }}{% if d.http.response_time_ms %} · {{ d.http.response_time_ms }} мс{% endif %}</dd>
-    <dt>Конечный URL</dt><dd>{{ d.browser.final_url or d.http.final_url or "—" }}</dd>
-    <dt>Заголовок страницы</dt><dd>{{ d.browser.title or "—" }}</dd>
-    <dt>Загрузка в браузере</dt><dd>{% if d.browser.loaded %}да, {{ d.browser.load_time_ms }} мс{% else %}нет: {{ d.browser.error }}{% endif %}</dd>
-    <dt>Не найден текст</dt><dd>{{ d.browser.missing_text | join(", ") or "—" }}</dd>
-    <dt>Не найдены элементы</dt><dd>{{ d.browser.missing_selectors | join(", ") or "—" }}</dd>
-    <dt>Признаки блокировки</dt><dd>{{ d.browser.block_hits | join(", ") or "—" }}</dd>
-    <dt>Признаки капчи</dt><dd>{{ d.browser.captcha_hits | join(", ") or "—" }}</dd>
-    <dt>Упавшие ресурсы</dt><dd>{% for x in d.browser.failed_requests %}{{ x }}<br>{% else %}—{% endfor %}</dd>
-    <dt>Ошибки JS</dt><dd>{% for x in d.browser.js_errors %}{{ x }}<br>{% else %}—{% endfor %}</dd>
-    <dt>Попыток</dt><dd>{{ d.attempts }}</dd>
+    <dt>{{ _("rs_exit_ip") }}</dt><dd>{{ d.geo.exit_ip or "—" }} → {{ d.geo.country or "?" }} / {{ d.geo.city or "?" }}{% if d.geo.matches_expected == false %} <span class="badge bad">{{ _("rs_wrong_geo") }}</span>{% endif %}{% if d.geo.error %} <span class="badge bad">{{ d.geo.error }}</span>{% endif %}</dd>
+    <dt>HTTP</dt><dd>{{ d.http.status_code or d.http.error or "—" }}{% if d.http.response_time_ms %} · {{ d.http.response_time_ms }} {{ _("rs_ms") }}{% endif %}</dd>
+    <dt>{{ _("rs_final_url") }}</dt><dd>{{ d.browser.final_url or d.http.final_url or "—" }}</dd>
+    <dt>{{ _("rs_title") }}</dt><dd>{{ d.browser.title or "—" }}</dd>
+    <dt>{{ _("rs_loaded") }}</dt><dd>{% if d.browser.loaded %}{{ _("rs_yes") }}, {{ d.browser.load_time_ms }} {{ _("rs_ms") }}{% else %}{{ _("rs_no") }}: {{ d.browser.error }}{% endif %}</dd>
+    <dt>{{ _("rs_missing_text") }}</dt><dd>{{ d.browser.missing_text | join(", ") or "—" }}</dd>
+    <dt>{{ _("rs_missing_sel") }}</dt><dd>{{ d.browser.missing_selectors | join(", ") or "—" }}</dd>
+    <dt>{{ _("rs_block") }}</dt><dd>{{ d.browser.block_hits | join(", ") or "—" }}</dd>
+    <dt>{{ _("rs_captcha") }}</dt><dd>{{ d.browser.captcha_hits | join(", ") or "—" }}</dd>
+    <dt>{{ _("rs_failed_res") }}</dt><dd>{% for x in d.browser.failed_requests %}{{ x }}<br>{% else %}—{% endfor %}</dd>
+    <dt>{{ _("rs_js_err") }}</dt><dd>{% for x in d.browser.js_errors %}{{ x }}<br>{% else %}—{% endfor %}</dd>
+    <dt>{{ _("rs_attempts") }}</dt><dd>{{ d.attempts }}</dd>
   </dl>
 </div>
 
 {% if r.screenshot %}
 <div class="card">
-  <h2>Скриншот</h2>
-  <a href="/shot/{{ r.screenshot }}"><img class="shot" src="/shot/{{ r.screenshot }}" alt="скриншот"></a>
+  <h2>{{ _("screenshot") | capitalize }}</h2>
+  <a href="/shot/{{ r.screenshot }}"><img class="shot" src="/shot/{{ r.screenshot }}" alt="{{ _('screenshot') }}"></a>
 </div>
 {% endif %}
 
 <div class="card">
-  <h2>История этого зеркала с этого гео</h2>
+  <h2>{{ _("rs_history") }}</h2>
   <table>
-    <tr><th>Когда</th><th>Проверка</th><th>Итог</th><th>HTTP</th><th>Причина</th></tr>
+    <tr><th>{{ _("tb_when") }}</th><th>{{ _("rs_check") }}</th><th>{{ _("tb_result") }}</th><th>HTTP</th><th>{{ _("tb_reason") }}</th></tr>
     {% for h in hist %}
     <tr>
       <td>{{ t(h.ts) }}</td>
-      <td class="muted">{{ {"quick": "быстрая", "alarm": "браузер, тревога", "full": "браузер"}.get(h.kind, h.kind) }}</td>
-      <td><a class="badge {{ css[h.status] }}" href="/result/{{ h.id }}">{{ ru[h.status] }}</a></td>
+      <td class="muted">{{ _("tr_quick") if h.kind == "quick" else _("rs_alarm_browser") if h.kind == "alarm" else _("tr_full") }}</td>
+      <td><a class="badge {{ css[h.status] }}" href="/result/{{ h.id }}">{{ _(h.status) }}</a></td>
       <td>{{ h.http_status or "—" }}</td>
       <td class="reason">{{ h.reasons }}</td>
     </tr>

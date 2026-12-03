@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -21,6 +19,9 @@ from .report import daily_report, frame_label, hour_frames, to_csv
 from .classify import is_proxy_issue
 from .geo import country_info
 from .mapdata import build_map
+from markupsafe import Markup, escape
+
+from . import auth, i18n
 from . import settings as settings_mod
 from .geo import COUNTRIES
 from .scheduler import ConfigError, QuickScheduler, ReportWriter, RunManager, Scheduler
@@ -44,21 +45,6 @@ STATUS_RU = {
 }
 
 
-def _auth_dependency():
-    user = os.environ.get("DASHBOARD_USER", "admin")
-    password = os.environ.get("DASHBOARD_PASSWORD")
-    if not password:
-        return lambda: None  # без пароля: только для локального запуска
-    security = HTTPBasic()
-
-    def check(creds: HTTPBasicCredentials = Depends(security)):
-        ok = secrets.compare_digest(creds.username, user) and secrets.compare_digest(creds.password, password)
-        if not ok:
-            raise HTTPException(401, "Неверный логин или пароль", headers={"WWW-Authenticate": "Basic"})
-
-    return check
-
-
 def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: bool = True) -> FastAPI:
     storage = Storage(data_dir)
     storage.mark_interrupted_runs()
@@ -66,7 +52,6 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     scheduler = Scheduler(manager)
     quick_scheduler = QuickScheduler(manager)
     report_writer = ReportWriter(manager)
-    auth = _auth_dependency()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -83,7 +68,66 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         scheduler.stop()
         quick_scheduler.stop()
 
-    app = FastAPI(title="Site Checker", dependencies=[Depends(auth)], lifespan=lifespan)
+    app = FastAPI(title="BraveRave", lifespan=lifespan)
+    data_path = Path(data_dir)
+
+    @app.middleware("http")
+    async def access(request: Request, call_next):
+        """Язык интерфейса (cookie lang, по умолчанию английский) и права: администратор или зритель."""
+        request.state.lang = i18n.norm(request.cookies.get("lang"))
+        if not auth.login_required():
+            request.state.role = "admin"  # пароль не задан: локальный режим, вход не спрашивается
+        else:
+            request.state.role = auth.read_token(request.cookies.get(auth.COOKIE), data_path)
+        path = request.url.path
+        if path in ("/login", "/healthz") or path.startswith(("/static/", "/lang/")):
+            return await call_next(request)
+        role = request.state.role
+        if role is None:
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "login required"}, status_code=401)
+            return RedirectResponse("/login", status_code=303)
+        if role == "viewer" and not auth.viewer_allowed(path, request.method):
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "admin only"}, status_code=403)
+            return RedirectResponse("/", status_code=303)
+        return await call_next(request)
+
+    def render(request: Request, name: str, ctx: dict):
+        lang = request.state.lang
+        ctx = {
+            **ctx, "lang": lang, "langs": i18n.LANGS, "role": request.state.role,
+            "login_on": auth.login_required(),
+            "_": lambda key, **kw: i18n.tr(key, lang, **kw),
+        }
+        return TEMPLATES.TemplateResponse(request, name, ctx)
+
+    @app.get("/lang/{code}")
+    def set_lang(request: Request, code: str):
+        resp = RedirectResponse(request.headers.get("referer") or "/", status_code=303)
+        resp.set_cookie("lang", i18n.norm(code), max_age=365 * 24 * 3600, samesite="lax")
+        return resp
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, err: int = 0):
+        if not auth.login_required():
+            return RedirectResponse("/", status_code=303)
+        return render(request, "login.html", {"err": err})
+
+    @app.post("/login")
+    def login(request: Request, username: str = Form(""), password: str = Form("")):
+        role = auth.check_login(username, password)
+        if not role:
+            return RedirectResponse("/login?err=1", status_code=303)
+        resp = RedirectResponse("/", status_code=303)
+        resp.set_cookie(auth.COOKIE, auth.make_token(role, data_path), max_age=auth.MAX_AGE, httponly=True, samesite="lax")
+        return resp
+
+    @app.get("/logout")
+    def logout():
+        resp = RedirectResponse("/login" if auth.login_required() else "/", status_code=303)
+        resp.delete_cookie(auth.COOKIE)
+        return resp
     @app.exception_handler(ConfigError)
     def config_error(request: Request, exc: ConfigError):
         if request.url.path.startswith("/api/"):
@@ -105,9 +149,12 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             except ConfigError as e:
                 problem = str(e)
         countries = sorted(((k, v[1]) for k, v in COUNTRIES.items()), key=lambda x: x[1])
-        return TEMPLATES.TemplateResponse(request, "settings.html", {
+        return render(request, "settings.html", {
             "form": form, "problem": problem, "saved": saved, "countries": countries,
             "running": manager.running,
+            "traffic": storage.traffic((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")),
+            "access": {"admin_user": auth.admin_user(), "viewer_user": auth.viewer_user(),
+                       "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password())},
         })
 
     @app.post("/api/settings")
@@ -118,8 +165,15 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                     raise HTTPException(400, "в демо-режиме настройки не сохраняются")
             except ConfigError:
                 pass
-        errors = settings_mod.save(config_path, await request.json(), template_path)
-        return {"ok": not errors, "errors": errors}
+        body = await request.json()
+        errors = settings_mod.save(config_path, body, template_path)
+        if errors:
+            return JSONResponse({"ok": False, "errors": errors})
+        resp = JSONResponse({"ok": True, "errors": []})
+        if auth.login_required():
+            # Администратор, который только что задал или сменил пароль, остаётся в системе.
+            resp.set_cookie(auth.COOKIE, auth.make_token("admin", data_path), max_age=auth.MAX_AGE, httponly=True, samesite="lax")
+        return resp
 
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
@@ -127,6 +181,25 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         if not ts:
             return ""
         return datetime.fromisoformat(ts).astimezone(tz).strftime("%d.%m %H:%M")
+
+    def t_html(ts: str | None, tz: ZoneInfo):
+        """Время в странице: сервер пишет запасной вариант, браузер переводит в часовой пояс зрителя."""
+        if not ts:
+            return ""
+        return Markup('<time data-ts="{}">{}</time>').format(ts, fmt_time(ts, tz))
+
+    def next_check_ts(cfg):
+        cands = [x for x in (quick_scheduler.next_at if cfg.schedule.quick_interval_min else None,
+                             scheduler.next_at) if x]
+        return min(cands).astimezone(timezone.utc).isoformat(timespec="seconds") if cands else None
+
+    def run_progress():
+        if not (manager.running or manager.quick_running):
+            return None
+        r = storage.last_runs(1)
+        if not r or r[0].get("finished_at"):
+            return {"done": 0, "total": 0}
+        return {"done": r[0]["done"], "total": r[0]["total"]}
 
     def common(cfg, tz) -> dict:
         return {
@@ -139,14 +212,14 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             "demo": cfg.demo,
             "css": STATUS_CSS,
             "ru": STATUS_RU,
-            "t": lambda ts: fmt_time(ts, tz),
+            "t": lambda ts: t_html(ts, tz),
         }
 
     @app.get("/", response_class=HTMLResponse)
     def map_page(request: Request):
         cfg = manager.config()
         tz = ZoneInfo(cfg.schedule.timezone)
-        return TEMPLATES.TemplateResponse(request, "map.html", common(cfg, tz))
+        return render(request, "map.html", {**common(cfg, tz), "js_l": i18n.table(request.state.lang)})
 
     @app.get("/api/map")
     def api_map(at: str | None = None):
@@ -156,7 +229,11 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         if at:
             at = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat(timespec="seconds")
         snap = build_map(cfg, storage, lambda ts: fmt_time(ts, tz), at=at)
-        snap["label"] = frame_label(datetime.fromisoformat(at), tz) if at else "сейчас"
+        snap["label"] = frame_label(datetime.fromisoformat(at), tz) if at else ""
+        if not at:
+            snap["next_ts"] = next_check_ts(cfg)
+            snap["progress"] = run_progress()
+            snap["manual_only"] = not cfg.schedule.times and not cfg.schedule.quick_interval_min
         return snap
 
     @app.get("/api/timeline")
@@ -230,7 +307,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             if not proxies:
                 continue
             groups = []
-            for role, title in (("main", "Основные зеркала"), ("backup", "Запасные зеркала")):
+            for role, title in (("main", "tb_main_mirrors"), ("backup", "tb_backup_mirrors")):
                 rows = []
                 for mirror, r_role in s.mirror_list():
                     if r_role != role:
@@ -247,7 +324,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                                 elif r["status"] != "Accessible":
                                     problems.append((s, mirror, role, page.label, p, r))
                             else:
-                                counts["нет данных"] += 1
+                                counts["st_nodata"] += 1
                             cells.append(r)
                         rows.append({"mirror": mirror, "page": page.label, "multi_page": len(s.pages) > 1, "cells": cells})
                 if rows:
@@ -260,7 +337,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             flt = country_info(country)[1]
         if proxy:
             flt = f"прокси {proxy}"
-        return TEMPLATES.TemplateResponse(
+        return render(
             request,
             "table.html",
             {
@@ -288,10 +365,10 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         tz = ZoneInfo(cfg.schedule.timezone)
         details = json.loads(r["details"])
         hist = storage.history(r["site_id"], r["mirror"], r["page"], r["proxy_id"])
-        return TEMPLATES.TemplateResponse(
+        return render(
             request,
             "result.html",
-            {"r": r, "d": details, "hist": hist, "css": STATUS_CSS, "ru": STATUS_RU, "t": lambda ts: fmt_time(ts, tz)},
+            {"r": r, "d": details, "hist": hist, "css": STATUS_CSS, "ru": STATUS_RU, "t": lambda ts: t_html(ts, tz)},
         )
 
     @app.get("/shot/{path:path}")

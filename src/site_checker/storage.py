@@ -143,6 +143,15 @@ class Storage:
             return [dict(r) for r in c.execute(
                 "SELECT ts, status, reasons FROM results WHERE ts >= ? AND status != 'Accessible' ORDER BY ts", (since,))]
 
+    def traffic(self, since: str) -> dict:
+        """Трафик лёгких проверок через прокси с момента since: число проверок и байты (оценка снизу)."""
+        with self._conn() as c:
+            row = c.execute(
+                """SELECT COUNT(*) AS n, SUM(COALESCE(json_extract(details, '$.http.bytes_down'), 0)) AS b
+                   FROM results WHERE kind = 'quick' AND ts >= ?""", (since,)).fetchone()
+            full = c.execute("SELECT COUNT(*) AS n FROM results WHERE kind != 'quick' AND ts >= ?", (since,)).fetchone()
+            return {"quick": row["n"] or 0, "quick_bytes": int(row["b"] or 0), "browser": full["n"] or 0}
+
     def time_range(self) -> tuple[str | None, str | None]:
         with self._conn() as c:
             row = c.execute("SELECT MIN(ts) AS a, MAX(ts) AS b FROM results").fetchone()

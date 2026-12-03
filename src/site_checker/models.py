@@ -21,6 +21,8 @@ class HttpResult:
     response_time_ms: int | None = None
     final_url: str | None = None
     error: str | None = None
+    # Сколько байт страницы пришло через прокси (в сжатом виде, как считает провайдер, без заголовков и TLS).
+    bytes_down: int | None = None
 
 
 @dataclass

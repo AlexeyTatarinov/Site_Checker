@@ -73,6 +73,16 @@ def _split_proxy(s: str) -> tuple[str, str, str]:
     return s, "", ""
 
 
+_ISP_RE = re.compile(r"_isp-.*?(?=_[a-z]+-|$)")
+
+
+def evomi_isp(password: str, isp: str) -> str:
+    """У Evomi провайдер выбирается суффиксом пароля _isp-<код>. Ставим, меняем или убираем его по полю «Провайдер»."""
+    code = re.sub(r"[^a-z0-9]+", "_", (isp or "").lower()).strip("_")
+    base = _ISP_RE.sub("", password)
+    return f"{base}_isp-{code}" if code else base
+
+
 def load_raw(config_path: Path, template: Path | None = None) -> tuple[dict, str | None]:
     """Сырой config.yaml без подстановки .env. При ошибке разбора берём шаблон и возвращаем текст ошибки."""
     try:
@@ -96,7 +106,7 @@ def to_form(raw: dict, env: dict[str, str]) -> dict:
             val = env.get(m.group(1), "")
         addr, user, pw = _split_proxy(val)
         proxies.append({
-            "id": p.get("id", ""), "country": p.get("country", ""), "city": p.get("city", ""),
+            "id": p.get("id", ""), "country": p.get("country", ""), "city": p.get("city", ""), "isp": p.get("isp", ""),
             "address": addr, "username": user, "has_password": bool(pw),
         })
     sites = []
@@ -147,13 +157,21 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
         item.update({"id": pid, "country": country})
         if city:
             item["city"] = city
+        isp = (f.get("isp") or "").strip()
+        if isp:
+            item["isp"] = isp
         if not addr:
             item["proxy"] = ""
         else:
             prev = str(old.get("proxy") or "")
             m = _ENV_REF.match(prev.strip())
-            if not pw:  # пароль не меняли: берём прежний
-                _, _, pw = _split_proxy(env.get(m.group(1), "") if m else prev)
+            if not pw:  # пароль не меняли: берём прежний (или у прокси, с которого сделана копия)
+                src = old if old else (old_proxies.get(f.get("copy_from")) or {})
+                sp = str(src.get("proxy") or "")
+                sm = _ENV_REF.match(sp.strip())
+                _, _, pw = _split_proxy(env.get(sm.group(1), "") if sm else sp)
+            if "evomi" in addr.lower() and pw:
+                pw = evomi_isp(pw, isp)
             var = m.group(1) if m else env_name(pid)  # прежнее имя строки в .env, если было
             env_updates[var] = ":".join(x for x in (addr, user, pw) if x) if user else addr
             item["proxy"] = "${" + var + "}"
@@ -223,6 +241,17 @@ def save(config_path: Path, form: dict, template: Path | None = None) -> list[st
         os.environ.clear()
         os.environ.update(old_env)
         return [f"Ошибка в настройках: {e}"]
+    acc = form.get("access") or {}
+    for key, var in (("admin_user", "ADMIN_USER"), ("viewer_user", "VIEWER_USER")):
+        v = (acc.get(key) or "").strip()
+        if v:
+            env_updates[var] = v
+    for key, var in (("admin_password", "ADMIN_PASSWORD"), ("viewer_password", "VIEWER_PASSWORD")):
+        v = acc.get(key) or ""
+        if v:
+            if len(v) < 6:
+                return ["Пароль должен быть не короче 6 символов. / Password must be at least 6 characters."]
+            env_updates[var] = v
     if env_updates:
         write_env(env_path, env_updates)
     if config_path.exists():

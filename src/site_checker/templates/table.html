@@ -3,40 +3,41 @@
 {% block body %}
 <header>
   <div>
-    <h1><a href="/" style="color:inherit">← Карта</a> · Все зеркала{% if filter %}: {{ filter }} <a href="/table" class="muted" style="font-size:13px;font-weight:400">сбросить</a>{% endif %}</h1>
+    <h1><a href="/" style="color:inherit">{{ _("back_to_map") }}</a> · {{ _("tb_all") }}{% if filter %}: {{ filter }} <a href="/table" class="muted" style="font-size:13px;font-weight:400">{{ _("tb_reset") }}</a>{% endif %}</h1>
     <div class="muted">
-      {% if schedule.times %}Полная проверка: {{ schedule.times | join(", ") }} ({{ schedule.timezone }}), следующая {{ next_at }}{% else %}Полная проверка: по кнопке «Проверить сейчас»{% endif %}{% if schedule.quick_interval_min %} · быстрая каждые {{ schedule.quick_interval_min }} мин{% endif %}
+      {% if schedule.times %}{{ _("tb_full_sched", times=schedule.times | join(", "), tz=schedule.timezone, next=next_at) }}{% else %}{{ _("tb_full_manual") }}{% endif %}{% if schedule.quick_interval_min %} · {{ _("tb_quick_every", n=schedule.quick_interval_min) }}{% endif %}
     </div>
   </div>
   <div style="display:flex;gap:8px;align-items:center">
-    {% if not demo %}<a href="/settings">Настройки</a>{% endif %}
+    {% include "partials/langs.html" %}
+    {% if not demo %}<a href="/settings">{{ _("settings") }}</a>{% endif %}
     {% if not demo %}<form method="post" action="/run" style="margin:0">
-      <button {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button>
+      <button {% if running %}disabled{% endif %}>{% if running %}{{ _("checking") }}{% else %}{{ _("check_now") }}{% endif %}</button>
     </form>{% endif %}
   </div>
 </header>
 
-{% if demo %}<div class="card" style="background:var(--partial-bg);color:var(--partial)">Демо-режим: данные выдуманы.</div>{% endif %}
-{% if last_error %}<div class="card bad">Последний прогон упал: {{ last_error }}</div>{% endif %}
+{% if demo %}<div class="card" style="background:var(--partial-bg);color:var(--partial)">{{ _("tb_demo") }}</div>{% endif %}
+{% if last_error %}<div class="card bad">{{ _("tb_last_failed") }} {{ last_error }}</div>{% endif %}
 
 <div class="card">
   <div class="stats">
     {% for st, n in counts.items() %}
-      <span class="badge {{ css.get(st, 'none') }}">{{ ru.get(st, st) }}: {{ n }}</span>
+      <span class="badge {{ css.get(st, 'none') }}">{{ _(st) }}: {{ n }}</span>
     {% endfor %}
   </div>
 </div>
 
 {% if proxy_problems %}
 <div class="card">
-  <h2>Проблемы с прокси ({{ proxy_problems|length }})</h2>
-  <div class="muted" style="margin-bottom:8px">Через эти прокси сайты сейчас не проверить. Это не значит, что сайт недоступен.</div>
+  <h2>{{ _("tb_proxy_problems") }} ({{ proxy_problems|length }})</h2>
+  <div class="muted" style="margin-bottom:8px">{{ _("tb_proxy_note") }}</div>
   <div class="scroll"><table>
-    <tr><th>Прокси</th><th>Гео</th><th>Причина</th><th>Затронуто проверок</th><th>Когда</th></tr>
+    <tr><th>{{ _("set_proxies") }}</th><th>{{ _("tb_geo") }}</th><th>{{ _("tb_reason") }}</th><th>{{ _("tb_affected") }}</th><th>{{ _("tb_when") }}</th></tr>
     {% for pp in proxy_problems %}
     <tr>
       <td>{{ pp.proxy.id }}</td><td>{{ pp.proxy.label() }}</td>
-      <td class="reason"><span class="badge unknown">Не ясно</span> {{ pp.reason }}</td>
+      <td class="reason"><span class="badge unknown">{{ _("Inconclusive") }}</span> {{ pp.reason }}</td>
       <td>{{ pp.n }}</td><td class="muted">{{ t(pp.ts) }}</td>
     </tr>
     {% endfor %}
@@ -46,16 +47,16 @@
 
 {% if problems %}
 <div class="card">
-  <h2>Проблемы с сайтами ({{ problems|length }})</h2>
+  <h2>{{ _("tb_site_problems") }} ({{ problems|length }})</h2>
   <div class="scroll"><table>
-    <tr><th>Сайт</th><th>Зеркало</th><th>Страница</th><th>Гео</th><th>Итог</th><th>Причина</th><th>Когда</th></tr>
+    <tr><th>{{ _("tb_site") }}</th><th>{{ _("tb_mirror") }}</th><th>{{ _("tb_page") }}</th><th>{{ _("tb_geo") }}</th><th>{{ _("tb_result") }}</th><th>{{ _("tb_reason") }}</th><th>{{ _("tb_when") }}</th></tr>
     {% for s, mirror, role, page, p, r in problems %}
     <tr>
       <td>{{ s.label }}</td>
-      <td>{{ mirror }} <span class="muted">{{ "осн." if role == "main" else "зап." }}</span></td>
+      <td>{{ mirror }} <span class="muted">{{ _("tb_main_short") if role == "main" else _("tb_backup_short") }}</span></td>
       <td>{{ page }}</td>
       <td>{{ p.label() }}</td>
-      <td><a class="badge {{ css[r.status] }}" href="/result/{{ r.id }}">{{ ru[r.status] }}</a></td>
+      <td><a class="badge {{ css[r.status] }}" href="/result/{{ r.id }}">{{ _(r.status) }}</a></td>
       <td class="reason">{{ r.reasons }}</td>
       <td class="muted">{{ t(r.ts) }}</td>
     </tr>
@@ -69,20 +70,20 @@
   <h2>{{ item.site.label }}</h2>
   <div class="scroll"><table>
     <tr>
-      <th>Зеркало</th>
+      <th>{{ _("tb_mirror") }}</th>
       {% for p in item.proxies %}<th>{{ p.label() }}<br><span class="muted">{{ p.id }}</span></th>{% endfor %}
     </tr>
     {% for g in item.groups %}
-      <tr class="group"><td colspan="{{ item.proxies|length + 1 }}">{{ g.title }}</td></tr>
+      <tr class="group"><td colspan="{{ item.proxies|length + 1 }}">{{ _(g.title) }}</td></tr>
       {% for row in g.rows %}
       <tr>
         <td>{{ row.mirror }}{% if row.multi_page %} <span class="muted">{{ row.page }}</span>{% endif %}</td>
         {% for r in row.cells %}
         <td class="cell">
           {% if r %}
-            <a href="/result/{{ r.id }}"><span class="badge {{ css[r.status] }}">{{ ru[r.status] }}</span></a>
+            <a href="/result/{{ r.id }}"><span class="badge {{ css[r.status] }}">{{ _(r.status) }}</span></a>
             <small>{{ t(r.ts) }}{% if r.http_status %} · {{ r.http_status }}{% endif %}</small>
-          {% else %}<span class="badge none">нет данных</span>{% endif %}
+          {% else %}<span class="badge none">{{ _("st_nodata") }}</span>{% endif %}
         </td>
         {% endfor %}
       </tr>
@@ -93,15 +94,15 @@
 {% endfor %}
 
 <div class="card">
-  <h2>Последние прогоны</h2>
+  <h2>{{ _("tb_runs") }}</h2>
   <table>
-    <tr><th>#</th><th>Начало</th><th>Конец</th><th>Запуск</th><th>Проверок</th></tr>
+    <tr><th>#</th><th>{{ _("tb_start") }}</th><th>{{ _("tb_end") }}</th><th>{{ _("tb_trigger") }}</th><th>{{ _("tb_checks") }}</th></tr>
     {% for run in runs %}
     <tr>
       <td>{{ run.id }}</td><td>{{ t(run.started_at) }}</td>
-      <td>{{ t(run.finished_at) if run.finished_at else "идёт…" }}</td>
-      <td>{{ {"schedule": "по расписанию", "manual": "вручную", "cli": "из консоли", "quick": "быстрая", "alarm": "по тревоге", "demo": "демо"}.get(run.trigger, run.trigger) }}</td>
-      <td>{{ run.done }} / {{ run.total }}{% if run.error %} <span class="badge bad" title="{{ run.error }}">ошибка</span>{% endif %}</td>
+      <td>{{ t(run.finished_at) if run.finished_at else _("tb_running") }}</td>
+      <td>{{ _("tr_" ~ run.trigger) }}</td>
+      <td>{{ run.done }} / {{ run.total }}{% if run.error %} <span class="badge bad" title="{{ run.error }}">{{ _("tb_error") }}</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>

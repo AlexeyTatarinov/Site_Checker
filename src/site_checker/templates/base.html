@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{ lang or 'en' }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Site Checker{% endblock %}</title>
+<title>{% block title %}BraveRave{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 {% block head %}{% endblock %}
 <style>
 :root {
@@ -21,7 +23,7 @@
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Lexend, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .wrap { max-width: 1400px; margin: 0 auto; padding: 20px 16px 60px; }
@@ -51,7 +53,18 @@ img.shot { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; word-break: break-all; }
+.langs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 12px; }
+.langs a { padding: 4px 8px; color: var(--muted); }
+.langs a.on { background: var(--accent); color: #fff; }
+.langs a:hover { text-decoration: none; }
 </style>
 </head>
-<body><div class="wrap">{% block body %}{% endblock %}</div></body>
+<body><div class="wrap">{% block body %}{% endblock %}</div>
+<script>
+// Время из базы (UTC) показываем в часовом поясе того, кто открыл страницу.
+document.querySelectorAll("time[data-ts]").forEach(el => {
+  const d = new Date(el.dataset.ts);
+  if (!isNaN(d)) el.textContent = d.toLocaleString(document.documentElement.lang, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+});
+</script></body>
 </html>

@@ -73,3 +73,24 @@ def test_broken_config_sends_to_settings(tmp_path, monkeypatch):
     r = c.get("/", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/settings"
     assert "не читается" in c.get("/settings").text
+
+
+def test_evomi_isp_suffix():
+    from site_checker.settings import evomi_isp
+    assert evomi_isp("pw_country-IN_city-delhi", "Jio") == "pw_country-IN_city-delhi_isp-jio"
+    assert evomi_isp("pw_country-IN_isp-airtel_city-delhi", "Vodafone Idea") == "pw_country-IN_city-delhi_isp-vodafone_idea"
+    assert evomi_isp("pw_country-IN_isp-verizon_wireless", "") == "pw_country-IN"
+
+
+def test_copy_proxy_with_other_isp(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch, env="PROXY_INDIA=core-residential.evomi.com:1000:u:pw_country-IN\n")
+    form = {"proxies": [
+        {"id": "india-1", "country": "IN", "isp": "Jio", "address": "core-residential.evomi.com:1000", "username": "u"},
+        {"id": "", "copy_from": "india-1", "country": "IN", "isp": "Airtel", "address": "core-residential.evomi.com:1000", "username": "u"},
+    ], "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}
+    r = c.post("/api/settings", json=form).json()
+    assert r["ok"], r
+    cfg = load_config(tmp_path / "config.yaml")
+    assert [p.password for p in cfg.proxies] == ["pw_country-IN_isp-jio", "pw_country-IN_isp-airtel"]
+    assert [p.isp for p in cfg.proxies] == ["Jio", "Airtel"]
+    assert cfg.sites[0].proxies == ["india-1", "in-2"]

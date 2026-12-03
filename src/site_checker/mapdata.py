@@ -64,7 +64,7 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
         # Каждое зеркало по отдельности: для карточки точки на карте («какое зеркало работает»).
         item = {
             "mirror": j.mirror, "host": _host(j.mirror),
-            "role": "основное" if j.mirror_role == "main" else "запасное",
+            "role": "основное" if j.mirror_role == "main" else "запасное", "role_code": j.mirror_role,
             "page": j.page.label if len(j.site.pages) > 1 else "",
             "state": "nodata", "status_ru": "ещё не проверялось", "http": None, "when": "", "reason": "",
             "result_id": None, "shot_id": b["id"] if b and b.get("screenshot") else None,
@@ -77,7 +77,8 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
             continue
         item.update({
             "status_ru": STATUS_RU.get(r["status"], r["status"]), "http": r.get("http_status"),
-            "when": fmt_time(r["ts"]), "reason": r["reasons"], "result_id": r["id"],
+            "when": fmt_time(r["ts"]), "ts": r["ts"], "reason": r["reasons"], "result_id": r["id"],
+            "status": r["status"],
         })
         last_ts = max(last_ts or r["ts"], r["ts"])
         if r["status"] == "Accessible":
@@ -96,13 +97,13 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
         lk["problems"].append({
             "site": j.site.label,
             "mirror": j.mirror,
-            "role": "основное" if j.mirror_role == "main" else "запасное",
+            "role": "основное" if j.mirror_role == "main" else "запасное", "role_code": j.mirror_role,
             "page": j.page.label,
             "status": r["status"],
             "status_ru": STATUS_RU.get(r["status"], r["status"]),
             "state": "bad" if r["status"] == "Inaccessible" else "warn",
             "reason": r["reasons"],
-            "when": fmt_time(r["ts"]),
+            "when": fmt_time(r["ts"]), "ts": r["ts"], "status": r["status"], "role_code": j.mirror_role,
             "quick": r.get("kind") == "quick",
             "result_id": r["id"],
             "shot_id": b["id"] if b and b.get("screenshot") else None,
@@ -131,6 +132,7 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
             "country": p.country.upper(),
             "country_name": country_info(p.country)[1],
             "city": p.city,
+            "isp": p.isp,
             "label": p.label(),
             "lat": pos[0] if pos else None,
             "lon": pos[1] if pos else None,
@@ -164,6 +166,7 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
     return {
         "at": at,
         "updated": fmt_time(last_ts),
+        "updated_ts": last_ts,
         "summary": summary,
         "countries": countries,
         "dots": dots,

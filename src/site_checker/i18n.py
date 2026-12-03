@@ -1,0 +1,228 @@
+"""Переводы интерфейса: английский (по умолчанию), русский, украинский.
+
+Ключ → {en, ru, uk}. В шаблонах: {{ _("key") }}, в JS: L.key (весь словарь текущего языка).
+Подстановки пишутся как {n}, {total} и т.п. Для чисел с разными формами слова ключ с суффиксом
+_one/_few/_many/_other (как в Intl.PluralRules).
+"""
+
+from __future__ import annotations
+
+LANGS = {"en": "EN", "ru": "RU", "uk": "UK"}
+DEFAULT = "en"
+
+T: dict[str, dict[str, str]] = {
+    # общие
+    "brand_tagline": {"en": "site availability by region", "ru": "доступность сайтов по регионам", "uk": "доступність сайтів за регіонами"},
+    "check_now": {"en": "Check now", "ru": "Проверить сейчас", "uk": "Перевірити зараз"},
+    "checking": {"en": "Checking…", "ru": "Идёт проверка…", "uk": "Йде перевірка…"},
+    "more": {"en": "More", "ru": "Ещё", "uk": "Ще"},
+    "table": {"en": "All mirrors table", "ru": "Таблица всех зеркал", "uk": "Таблиця всіх дзеркал"},
+    "settings": {"en": "Settings", "ru": "Настройки", "uk": "Налаштування"},
+    "history": {"en": "History by day", "ru": "История по дням", "uk": "Історія по днях"},
+    "on": {"en": "on", "ru": "вкл", "uk": "увімк"},
+    "off": {"en": "off", "ru": "выкл", "uk": "вимк"},
+    "upload_reports": {"en": "Load reports…", "ru": "Загрузить отчёты…", "uk": "Завантажити звіти…"},
+    "upload_reports_hint": {"en": "Load daily reports (.json) and step through them", "ru": "Загрузить ежедневные отчёты (.json) и пролистать их", "uk": "Завантажити щоденні звіти (.json) і погортати їх"},
+    "logout": {"en": "Log out", "ru": "Выйти", "uk": "Вийти"},
+    "back_to_map": {"en": "← Map", "ru": "← Карта", "uk": "← Мапа"},
+    "demo_ribbon": {"en": "Demo mode: the data is made up to show what the dashboard looks like. Real checks are off.", "ru": "Демо-режим: данные выдуманы, чтобы показать, как будет выглядеть дашборд. Реальные проверки отключены.", "uk": "Демо-режим: дані вигадані, щоб показати, як виглядатиме дашборд. Реальні перевірки вимкнені."},
+    "back_live": {"en": "Back to live data", "ru": "Вернуться к живым данным", "uk": "Повернутися до живих даних"},
+    "map_aria": {"en": "Availability map", "ru": "Карта доступности", "uk": "Мапа доступності"},
+    "zoom_in": {"en": "Zoom in", "ru": "Приблизить", "uk": "Наблизити"},
+    "zoom_out": {"en": "Zoom out", "ru": "Отдалить", "uk": "Віддалити"},
+    "zoom_reset": {"en": "Show all regions", "ru": "Показать все регионы", "uk": "Показати всі регіони"},
+
+    # общий статус в шапке
+    "status_all_ok": {"en": "All {total} mirrors are up", "ru": "Все {total} зеркал открываются", "uk": "Усі {total} дзеркал відкриваються"},
+    "status_all_ok_one": {"en": "The mirror is up", "ru": "Зеркало открывается", "uk": "Дзеркало відкривається"},
+    "status_problems": {"en": "{n} of {total} mirrors down", "ru": "Не открывается {n} из {total}", "uk": "Не відкривається {n} з {total}"},
+    "status_nodata": {"en": "No checks yet", "ru": "Проверок ещё не было", "uk": "Перевірок ще не було"},
+    "status_proxy": {"en": "{n} not checked: proxy down", "ru": "{n} не проверено: прокси не ответил", "uk": "{n} не перевірено: проксі не відповів"},
+    "last_check": {"en": "Last check {time}", "ru": "Последняя проверка {time}", "uk": "Остання перевірка {time}"},
+    "ago": {"en": "{rel}", "ru": "{rel}", "uk": "{rel}"},
+    "next_check": {"en": "next in {mins} min", "ru": "следующая через {mins} мин", "uk": "наступна через {mins} хв"},
+    "next_check_soon": {"en": "next in under a minute", "ru": "следующая меньше чем через минуту", "uk": "наступна менш ніж за хвилину"},
+    "next_manual": {"en": "next: by the “Check now” button", "ru": "следующая: по кнопке «Проверить сейчас»", "uk": "наступна: кнопкою «Перевірити зараз»"},
+    "running_progress": {"en": "Checking now: {done} of {total}", "ru": "Идёт проверка: {done} из {total}", "uk": "Йде перевірка: {done} з {total}"},
+    "alarms_none": {"en": "All mirrors open from every region.", "ru": "Все зеркала открываются со всех гео.", "uk": "Усі дзеркала відкриваються з усіх гео."},
+
+    # карточка точки
+    "checked_at": {"en": "checked {time}", "ru": "проверено {time}", "uk": "перевірено {time}"},
+    "never_checked": {"en": "not checked yet", "ru": "ещё не проверялось", "uk": "ще не перевірялось"},
+    "proxy_down_title": {"en": "Proxy did not respond: {reason}", "ru": "Прокси не ответил: {reason}", "uk": "Проксі не відповів: {reason}"},
+    "proxy_down_note": {"en": "Sites behind it can't be checked right now. That doesn't mean they are down.", "ru": "Сайты через него сейчас не проверить. Это не значит, что они недоступны.", "uk": "Сайти через нього зараз не перевірити. Це не означає, що вони недоступні."},
+    "site_all_ok": {"en": "all up", "ru": "всё открывается", "uk": "усе відкривається"},
+    "site_some_down": {"en": "{n} of {total} down", "ru": "не открывается {n} из {total}", "uk": "не відкривається {n} з {total}"},
+    "mirror_ok": {"en": "opens", "ru": "открывается", "uk": "відкривається"},
+    "backup": {"en": "backup", "ru": "запасное", "uk": "запасне"},
+    "main": {"en": "main", "ru": "основное", "uk": "основне"},
+    "details_shot": {"en": "Details and screenshot", "ru": "Подробности и скриншот", "uk": "Деталі та скриншот"},
+    "screenshot": {"en": "screenshot", "ru": "скриншот", "uk": "скриншот"},
+    "what_user_sees": {"en": "What the visitor sees", "ru": "Что видит пользователь", "uk": "Що бачить користувач"},
+    "more_details": {"en": "details", "ru": "подробнее", "uk": "докладніше"},
+    "quick_check": {"en": "quick check", "ru": "быстрая проверка", "uk": "швидка перевірка"},
+    "proxy_word": {"en": "proxy", "ru": "прокси", "uk": "проксі"},
+    "works_n_of": {"en": "{ok} of {total} up", "ru": "работает {ok} из {total}", "uk": "працює {ok} з {total}"},
+    "all_mirrors_open": {"en": "All mirrors open.", "ru": "Все зеркала открываются.", "uk": "Усі дзеркала відкриваються."},
+
+    # состояния
+    "st_ok": {"en": "up", "ru": "работает", "uk": "працює"},
+    "st_warn": {"en": "issues", "ru": "есть проблемы", "uk": "є проблеми"},
+    "st_bad": {"en": "down", "ru": "не работает", "uk": "не працює"},
+    "st_proxy": {"en": "proxy down", "ru": "прокси не отвечает", "uk": "проксі не відповідає"},
+    "st_nodata": {"en": "no data", "ru": "нет данных", "uk": "немає даних"},
+    "Accessible": {"en": "Up", "ru": "Доступен", "uk": "Доступний"},
+    "Partially Accessible": {"en": "Partial", "ru": "Частично", "uk": "Частково"},
+    "Inaccessible": {"en": "Down", "ru": "Недоступен", "uk": "Недоступний"},
+    "Captcha / Anti-bot": {"en": "Captcha", "ru": "Капча", "uk": "Капча"},
+    "Inconclusive": {"en": "Unclear", "ru": "Не ясно", "uk": "Неясно"},
+
+    # машина времени и граф
+    "now": {"en": "Now", "ru": "Сейчас", "uk": "Зараз"},
+    "play": {"en": "▶︎ Play", "ru": "▶︎ Играть", "uk": "▶︎ Грати"},
+    "pause": {"en": "❚❚ Pause", "ru": "❚❚ Пауза", "uk": "❚❚ Пауза"},
+    "day_back": {"en": "Day back (Shift + ←)", "ru": "День назад (Shift + ←)", "uk": "День назад (Shift + ←)"},
+    "hour_back": {"en": "Hour back (←)", "ru": "Час назад (←)", "uk": "Година назад (←)"},
+    "hour_fwd": {"en": "Hour forward (→)", "ru": "Час вперёд (→)", "uk": "Година вперед (→)"},
+    "day_fwd": {"en": "Day forward (Shift + →)", "ru": "День вперёд (Shift + →)", "uk": "День вперед (Shift + →)"},
+    "day_report": {"en": "Day report ↓", "ru": "Отчёт за день ↓", "uk": "Звіт за день ↓"},
+    "day_report_hint": {"en": "Download this day's report", "ru": "Скачать отчёт за этот день", "uk": "Завантажити звіт за цей день"},
+    "tb_hint": {"en": "← → hour · Shift + ← → day", "ru": "← → час · Shift + ← → день", "uk": "← → година · Shift + ← → день"},
+    "graph_title": {"en": "Proxies ↔ brands", "ru": "Связи прокси ↔ бренды", "uk": "Зв'язки проксі ↔ бренди"},
+    "graph_sub": {"en": "Each line is one proxy and one brand (all its mirrors). Hover a node to see its links; click a line to see what is broken.", "ru": "Каждая линия — один прокси и один бренд (все его зеркала). Наведите на узел, чтобы увидеть его связи; нажмите на линию, чтобы увидеть, что сломано.", "uk": "Кожна лінія — один проксі й один бренд (усі його дзеркала). Наведіть на вузол, щоб побачити його зв'язки; натисніть на лінію, щоб побачити, що зламано."},
+    "subtitle_history": {"en": "history · {label}", "ru": "история · {label}", "uk": "історія · {label}"},
+    "no_reports": {"en": "No BraveRave reports in these files", "ru": "В файлах нет отчётов BraveRave", "uk": "У файлах немає звітів BraveRave"},
+    "reports_loaded": {"en": "Reports loaded: {n} ({from} — {to}). Use the arrows to step through.", "ru": "Загружено отчётов: {n} ({from} — {to}). Листайте стрелками.", "uk": "Завантажено звітів: {n} ({from} — {to}). Гортайте стрілками."},
+    "mirrors_ok_count": {"en": "{n} mirrors · {ok}/{total} ok", "ru": "зеркал: {n} · {ok}/{total} ок", "uk": "дзеркал: {n} · {ok}/{total} ок"},
+    "alarm_one": {"en": "{n} alarm", "ru": "{n} тревога", "uk": "{n} тривога"},
+    "alarm_few": {"en": "{n} alarms", "ru": "{n} тревоги", "uk": "{n} тривоги"},
+    "alarm_many": {"en": "{n} alarms", "ru": "{n} тревог", "uk": "{n} тривог"},
+    "alarm_other": {"en": "{n} alarms", "ru": "{n} тревоги", "uk": "{n} тривоги"},
+
+    # вход
+    "login_title": {"en": "Sign in", "ru": "Вход", "uk": "Вхід"},
+    "login_user": {"en": "Login", "ru": "Логин", "uk": "Логін"},
+    "login_password": {"en": "Password", "ru": "Пароль", "uk": "Пароль"},
+    "login_button": {"en": "Sign in", "ru": "Войти", "uk": "Увійти"},
+    "login_wrong": {"en": "Wrong login or password", "ru": "Неверный логин или пароль", "uk": "Неправильний логін або пароль"},
+    "admin_only": {"en": "This page is for the administrator only.", "ru": "Эта страница только для администратора.", "uk": "Ця сторінка лише для адміністратора."},
+
+    # настройки
+    "set_saved": {"en": "Saved. Now open the <a href=\"/\">map</a> and press “Check now”.", "ru": "Сохранено. Теперь откройте <a href=\"/\">карту</a> и нажмите «Проверить сейчас».", "uk": "Збережено. Тепер відкрийте <a href=\"/\">мапу</a> й натисніть «Перевірити зараз»."},
+    "set_not_ready": {"en": "Settings are not ready yet:", "ru": "Настройки пока не готовы:", "uk": "Налаштування ще не готові:"},
+    "set_proxies": {"en": "Proxies", "ru": "Прокси", "uk": "Проксі"},
+    "set_proxies_hint": {"en": "You can paste the provider's whole string into “Address” (host:port:login:password) and it will be split into the fields. The password is stored only in the .env file on this computer.", "ru": "Можно вставить строку от провайдера целиком в поле «Адрес» (host:port:логин:пароль), программа сама разложит её по полям. Пароль хранится только в файле .env на этом компьютере.", "uk": "Можна вставити рядок від провайдера повністю в поле «Адреса» (host:port:логін:пароль), програма сама розкладе його по полях. Пароль зберігається лише у файлі .env на цьому комп'ютері."},
+    "set_add_proxy": {"en": "+ Add proxy", "ru": "+ Добавить прокси", "uk": "+ Додати проксі"},
+    "set_sites": {"en": "Sites", "ru": "Сайты", "uk": "Сайти"},
+    "set_add_site": {"en": "+ Add site", "ru": "+ Добавить сайт", "uk": "+ Додати сайт"},
+    "set_save": {"en": "Save", "ru": "Сохранить", "uk": "Зберегти"},
+    "set_saving": {"en": "Saving…", "ru": "Сохраняю…", "uk": "Зберігаю…"},
+    "set_delete": {"en": "Delete", "ru": "Удалить", "uk": "Видалити"},
+    "set_copy": {"en": "Copy", "ru": "Копировать", "uk": "Копіювати"},
+    "set_copy_hint": {"en": "A copy of this proxy with the same login and password, e.g. to add another provider", "ru": "Копия этого прокси с тем же логином и паролем, например чтобы добавить другого провайдера", "uk": "Копія цього проксі з тим самим логіном і паролем, наприклад щоб додати іншого провайдера"},
+    "set_country": {"en": "Country", "ru": "Страна", "uk": "Країна"},
+    "set_no_country": {"en": "— no country —", "ru": "— без страны —", "uk": "— без країни —"},
+    "set_city": {"en": "City (optional)", "ru": "Город (можно пусто)", "uk": "Місто (можна порожнім)"},
+    "set_isp": {"en": "Provider / ISP (optional)", "ru": "Провайдер / ISP (можно пусто)", "uk": "Провайдер / ISP (можна порожнім)"},
+    "set_isp_hint": {"en": "For Evomi the provider is chosen automatically: _isp-code is added to the password.", "ru": "Для Evomi провайдер выбирается сам: к паролю добавится _isp-код.", "uk": "Для Evomi провайдер обирається сам: до пароля додасться _isp-код."},
+    "set_address": {"en": "Address host:port", "ru": "Адрес host:port", "uk": "Адреса host:port"},
+    "set_login": {"en": "Login", "ru": "Логин", "uk": "Логін"},
+    "set_password": {"en": "Password", "ru": "Пароль", "uk": "Пароль"},
+    "set_pw_saved": {"en": "saved, leave empty", "ru": "сохранён, оставьте пустым", "uk": "збережено, залиште порожнім"},
+    "set_direct_hint": {"en": "Empty address = check directly from this computer, without a proxy.", "ru": "Пустой адрес = проверка напрямую с этого компьютера, без прокси.", "uk": "Порожня адреса = перевірка напряму з цього комп'ютера, без проксі."},
+    "set_site_name": {"en": "Site name", "ru": "Название сайта", "uk": "Назва сайту"},
+    "set_title": {"en": "Tab title contains (optional)", "ru": "Заголовок вкладки содержит (необязательно)", "uk": "Заголовок вкладки містить (необов'язково)"},
+    "set_title_ph": {"en": "e.g. the brand name", "ru": "например, название бренда", "uk": "наприклад, назва бренду"},
+    "set_main": {"en": "Main mirrors, one per line", "ru": "Основные зеркала, по одному в строке", "uk": "Основні дзеркала, по одному в рядку"},
+    "set_backup": {"en": "Backup mirrors (optional)", "ru": "Запасные зеркала (необязательно)", "uk": "Запасні дзеркала (необов'язково)"},
+    "set_via": {"en": "Check through proxies:", "ru": "Проверять через прокси:", "uk": "Перевіряти через проксі:"},
+    "set_add_proxy_first": {"en": "add a proxy first", "ru": "сначала добавьте прокси", "uk": "спочатку додайте проксі"},
+    "set_access": {"en": "Access", "ru": "Доступ", "uk": "Доступ"},
+    "set_access_hint": {"en": "Administrator can change everything. Viewer sees only the map; one viewer login can be shared with many people at once. Leave a password empty to keep it.", "ru": "Администратор может менять всё. Зритель видит только карту, один логин зрителя можно раздать сразу многим людям. Пустой пароль = не менять.", "uk": "Адміністратор може змінювати все. Глядач бачить лише мапу, один логін глядача можна дати одразу багатьом людям. Порожній пароль = не змінювати."},
+    "set_access_open": {"en": "No administrator password yet: anyone who opens the page can change everything. Set one before showing the dashboard to others.", "ru": "Пароль администратора не задан: кто откроет страницу, может менять всё. Задайте его, прежде чем показывать дашборд другим.", "uk": "Пароль адміністратора не задано: будь-хто, хто відкриє сторінку, може змінювати все. Задайте його, перш ніж показувати дашборд іншим."},
+    "set_admin": {"en": "Administrator", "ru": "Администратор", "uk": "Адміністратор"},
+    "set_viewer": {"en": "Viewer (map only)", "ru": "Зритель (только карта)", "uk": "Глядач (лише мапа)"},
+    "set_new_pw": {"en": "New password", "ru": "Новый пароль", "uk": "Новий пароль"},
+    "set_pw_is_set": {"en": "set, leave empty", "ru": "задан, оставьте пустым", "uk": "задано, залиште порожнім"},
+    "set_pw_not_set": {"en": "not set", "ru": "не задан", "uk": "не задано"},
+    "set_traffic": {"en": "Proxy traffic", "ru": "Трафик прокси", "uk": "Трафік проксі"},
+    "set_traffic_line": {"en": "Last 24 hours: {quick} quick checks, {kb} KB in total (about {avg} KB each). Browser checks with a screenshot: {browser}, roughly 3–5 MB each.", "ru": "За последние 24 часа: лёгких проверок {quick}, всего {kb} КБ (в среднем {avg} КБ на проверку). Проверок в браузере со скриншотом: {browser}, примерно по 3–5 МБ.", "uk": "За останні 24 години: легких перевірок {quick}, усього {kb} КБ (у середньому {avg} КБ на перевірку). Перевірок у браузері зі скриншотом: {browser}, приблизно по 3–5 МБ."},
+    "set_traffic_note": {"en": "Counted on the page itself; the provider also counts headers and encryption, add about 10–20%. Expert filters (e.g. ISP) multiply the cost.", "ru": "Считается по самой странице; провайдер ещё учитывает заголовки и шифрование, добавьте 10–20%. Экспертные фильтры (например, ISP) умножают расход.", "uk": "Рахується за самою сторінкою; провайдер ще враховує заголовки й шифрування, додайте 10–20%. Експертні фільтри (наприклад, ISP) множать витрату."},
+    "tb_all": {"en": "All mirrors", "ru": "Все зеркала", "uk": "Усі дзеркала"},
+    "tb_reset": {"en": "reset", "ru": "сбросить", "uk": "скинути"},
+    "tb_full_sched": {"en": "Full check: {times} ({tz}), next {next}", "ru": "Полная проверка: {times} ({tz}), следующая {next}", "uk": "Повна перевірка: {times} ({tz}), наступна {next}"},
+    "tb_full_manual": {"en": "Full check: by the “Check now” button", "ru": "Полная проверка: по кнопке «Проверить сейчас»", "uk": "Повна перевірка: кнопкою «Перевірити зараз»"},
+    "tb_quick_every": {"en": "quick every {n} min", "ru": "быстрая каждые {n} мин", "uk": "швидка кожні {n} хв"},
+    "tb_demo": {"en": "Demo mode: the data is made up.", "ru": "Демо-режим: данные выдуманы.", "uk": "Демо-режим: дані вигадані."},
+    "tb_last_failed": {"en": "The last run failed:", "ru": "Последний прогон упал:", "uk": "Останній прогін упав:"},
+    "tb_proxy_problems": {"en": "Proxy problems", "ru": "Проблемы с прокси", "uk": "Проблеми з проксі"},
+    "tb_proxy_note": {"en": "Sites can’t be checked through these proxies right now. That doesn’t mean the site is down.", "ru": "Через эти прокси сайты сейчас не проверить. Это не значит, что сайт недоступен.", "uk": "Через ці проксі сайти зараз не перевірити. Це не означає, що сайт недоступний."},
+    "tb_geo": {"en": "Geo", "ru": "Гео", "uk": "Гео"},
+    "tb_reason": {"en": "Reason", "ru": "Причина", "uk": "Причина"},
+    "tb_affected": {"en": "Checks affected", "ru": "Затронуто проверок", "uk": "Зачеплено перевірок"},
+    "tb_when": {"en": "When", "ru": "Когда", "uk": "Коли"},
+    "tb_site_problems": {"en": "Site problems", "ru": "Проблемы с сайтами", "uk": "Проблеми з сайтами"},
+    "tb_site": {"en": "Site", "ru": "Сайт", "uk": "Сайт"},
+    "tb_mirror": {"en": "Mirror", "ru": "Зеркало", "uk": "Дзеркало"},
+    "tb_page": {"en": "Page", "ru": "Страница", "uk": "Сторінка"},
+    "tb_result": {"en": "Result", "ru": "Итог", "uk": "Підсумок"},
+    "tb_main_short": {"en": "main", "ru": "осн.", "uk": "осн."},
+    "tb_backup_short": {"en": "backup", "ru": "зап.", "uk": "зап."},
+    "tb_main_mirrors": {"en": "Main mirrors", "ru": "Основные зеркала", "uk": "Основні дзеркала"},
+    "tb_backup_mirrors": {"en": "Backup mirrors", "ru": "Запасные зеркала", "uk": "Запасні дзеркала"},
+    "tb_runs": {"en": "Recent runs", "ru": "Последние прогоны", "uk": "Останні прогони"},
+    "tb_start": {"en": "Start", "ru": "Начало", "uk": "Початок"},
+    "tb_end": {"en": "End", "ru": "Конец", "uk": "Кінець"},
+    "tb_trigger": {"en": "Trigger", "ru": "Запуск", "uk": "Запуск"},
+    "tb_checks": {"en": "Checks", "ru": "Проверок", "uk": "Перевірок"},
+    "tb_running": {"en": "running…", "ru": "идёт…", "uk": "триває…"},
+    "tb_error": {"en": "error", "ru": "ошибка", "uk": "помилка"},
+    "tr_schedule": {"en": "scheduled", "ru": "по расписанию", "uk": "за розкладом"},
+    "tr_manual": {"en": "manual", "ru": "вручную", "uk": "вручну"},
+    "tr_cli": {"en": "from console", "ru": "из консоли", "uk": "з консолі"},
+    "tr_quick": {"en": "quick", "ru": "быстрая", "uk": "швидка"},
+    "tr_alarm": {"en": "on alarm", "ru": "по тревоге", "uk": "за тривогою"},
+    "tr_demo": {"en": "demo", "ru": "демо", "uk": "демо"},
+    "tr_full": {"en": "browser", "ru": "браузер", "uk": "браузер"},
+    "rs_mirror": {"en": "mirror", "ru": "зеркало", "uk": "дзеркало"},
+    "rs_quick_note": {"en": "This is a quick check: page HTML only, no browser and no screenshot. A screenshot appears after a browser check (it starts automatically on an alarm).", "ru": "Это быстрая проверка: только HTML страницы, без браузера и скриншота. Скриншот появится после проверки в браузере (она запускается автоматически по тревоге).", "uk": "Це швидка перевірка: лише HTML сторінки, без браузера й скриншота. Скриншот з'явиться після перевірки в браузері (вона запускається автоматично за тривогою)."},
+    "rs_why": {"en": "Why this result", "ru": "Почему такой итог", "uk": "Чому такий підсумок"},
+    "rs_details": {"en": "Details", "ru": "Детали", "uk": "Деталі"},
+    "rs_exit_ip": {"en": "Proxy exit IP", "ru": "Выходной IP прокси", "uk": "Вихідна IP проксі"},
+    "rs_wrong_geo": {"en": "wrong geo", "ru": "не то гео", "uk": "не те гео"},
+    "rs_final_url": {"en": "Final URL", "ru": "Конечный URL", "uk": "Кінцевий URL"},
+    "rs_title": {"en": "Page title", "ru": "Заголовок страницы", "uk": "Заголовок сторінки"},
+    "rs_loaded": {"en": "Loaded in browser", "ru": "Загрузка в браузере", "uk": "Завантаження в браузері"},
+    "rs_yes": {"en": "yes", "ru": "да", "uk": "так"},
+    "rs_no": {"en": "no", "ru": "нет", "uk": "ні"},
+    "rs_ms": {"en": "ms", "ru": "мс", "uk": "мс"},
+    "rs_missing_text": {"en": "Text not found", "ru": "Не найден текст", "uk": "Не знайдено текст"},
+    "rs_missing_sel": {"en": "Elements not found", "ru": "Не найдены элементы", "uk": "Не знайдено елементи"},
+    "rs_block": {"en": "Block signs", "ru": "Признаки блокировки", "uk": "Ознаки блокування"},
+    "rs_captcha": {"en": "Captcha signs", "ru": "Признаки капчи", "uk": "Ознаки капчі"},
+    "rs_failed_res": {"en": "Failed resources", "ru": "Упавшие ресурсы", "uk": "Ресурси, що впали"},
+    "rs_js_err": {"en": "JS errors", "ru": "Ошибки JS", "uk": "Помилки JS"},
+    "rs_attempts": {"en": "Attempts", "ru": "Попыток", "uk": "Спроб"},
+    "rs_history": {"en": "History of this mirror from this geo", "ru": "История этого зеркала с этого гео", "uk": "Історія цього дзеркала з цього гео"},
+    "rs_check": {"en": "Check", "ru": "Проверка", "uk": "Перевірка"},
+    "rs_alarm_browser": {"en": "browser, alarm", "ru": "браузер, тревога", "uk": "браузер, тривога"},
+    "rs_all_mirrors": {"en": "all mirrors", "ru": "все зеркала", "uk": "усі дзеркала"},
+    "set_server_err": {"en": "The server did not respond", "ru": "Сервер не ответил", "uk": "Сервер не відповів"},
+}
+
+
+def norm(lang: str | None) -> str:
+    lang = (lang or "").lower()[:2]
+    if lang == "ua":
+        lang = "uk"
+    return lang if lang in LANGS else DEFAULT
+
+
+def tr(key: str, lang: str, **kw) -> str:
+    row = T.get(key)
+    s = (row.get(lang) or row.get(DEFAULT)) if row else key
+    return s.format(**kw) if kw else s
+
+
+def table(lang: str) -> dict[str, str]:
+    return {k: (v.get(lang) or v[DEFAULT]) for k, v in T.items()}

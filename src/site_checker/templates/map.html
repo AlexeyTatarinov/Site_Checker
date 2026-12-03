@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Site Checker</title>
+<title>BraveRave</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script src="/static/vendor/d3.min.js"></script>
 <script src="/static/vendor/topojson-client.min.js"></script>
 <style>
@@ -13,7 +15,7 @@
   --ok: #22c55e; --warn: #f5a524; --bad: #ff4d5e; --proxy: #64748b; --nodata: #3b4760; --accent: #5b8cff;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Lexend, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 a { color: var(--accent); text-decoration: none; }
 button, .btn { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 button:hover, .btn:hover { border-color: #33476b; text-decoration: none; }
@@ -56,7 +58,24 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
 .mrow .st a { color: var(--muted); }
 .mrow.bad .st, .mrow.warn .st { color: #fda4af; }
 .sitehead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0 2px; font-weight: 700; }
-.popup { max-height: calc(100% - 24px); overflow: auto; }
+.popup { max-height: calc(100% - 20px); overflow: auto; }
+.title .brand { font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
+.status { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 1; min-width: 240px; position: relative; }
+.spill { display: inline-flex; align-items: center; gap: 10px; padding: 8px 18px 8px 14px; border-radius: 999px; font-size: 15px; font-weight: 600; border: 1px solid; cursor: default; background: none; }
+.spill .sd { width: 10px; height: 10px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
+.spill.ok { color: #86efac; border-color: #1d4a30; background: #0f2418; }
+.spill.bad { color: #ffb3bb; border-color: #5c1a26; background: #2a0f16; cursor: pointer; }
+.spill.warn { color: #fcd34d; border-color: #4a3508; background: #2a1d05; cursor: pointer; }
+.spill.nodata { color: #b7c3d6; border-color: var(--line); background: var(--panel-2); }
+.spill.bad .sd { animation: blink 1.4s infinite; }
+@keyframes blink { 50% { opacity: .3; } }
+.sline { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.prog { width: 120px; height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; display: inline-block; }
+.prog i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.status .dropdown { left: 50%; right: auto; transform: translateX(-50%); top: 46px; }
+.langs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 12px; }
+.langs a { padding: 7px 9px; color: var(--muted); }
+.langs a.on { background: var(--panel-2); color: var(--text); }
 .ribbon { padding: 8px 20px; font-size: 13px; background: #2a1d05; color: #fcd34d; border-bottom: 1px solid #4a3508; }
 .ribbon.rep { background: #0f1d3a; color: #a9c1ff; border-color: #1e3466; display: flex; gap: 12px; align-items: center; }
 
@@ -151,39 +170,45 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
 </head>
 <body>
 <div class="bar">
-  <div class="title"><span class="live" id="liveDot"></span>Site Checker <small id="subtitle">доступность сайтов по гео</small></div>
-  <div class="kpis" id="kpis"></div>
-  <div class="actions">
-    <button class="chip-alarm none" id="alarmBtn">Тревог нет</button>
+  <div class="title"><span class="live" id="liveDot"></span><span class="brand">BraveRave</span> <small id="subtitle">{{ _("brand_tagline") }}</small></div>
+  <div class="status">
+    <button class="spill nodata" id="alarmBtn"><span class="sd"></span><span id="statusText">—</span></button>
+    <div class="sline" id="statusLine"></div>
     <div class="dropdown" id="alarmList"></div>
-    {% if not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button></form>{% endif %}
-    <button id="moreBtn" title="Ещё">Ещё ▾</button>
+  </div>
+  <div class="actions">
+    {% if role == "admin" and not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" id="runBtn" {% if running %}disabled{% endif %}>{% if running %}{{ _("checking") }}{% else %}{{ _("check_now") }}{% endif %}</button></form>{% endif %}
+    {% include "partials/langs.html" %}
+    {% if role == "admin" %}
+    <button id="moreBtn" title="{{ _('more') }}">{{ _("more") }} ▾</button>
     <div class="dropdown menu" id="moreMenu">
-      <a class="dd-item" href="/table">Таблица всех зеркал</a>
-      {% if not demo %}<a class="dd-item" href="/settings">Настройки</a>{% endif %}
-      <div class="dd-item" id="advToggle">История по дням <span id="advState">выкл</span></div>
-      <label class="dd-item adv-only" title="Загрузить ежедневные отчёты (.json) и пролистать их">Загрузить отчёты…<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
+      <a class="dd-item" href="/table">{{ _("table") }}</a>
+      {% if not demo %}<a class="dd-item" href="/settings">{{ _("settings") }}</a>{% endif %}
+      <div class="dd-item" id="advToggle">{{ _("history") }} <span id="advState">{{ _("off") }}</span></div>
+      <label class="dd-item adv-only" title="{{ _('upload_reports_hint') }}">{{ _("upload_reports") }}<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
+      {% if login_on %}<a class="dd-item" href="/logout">{{ _("logout") }}</a>{% endif %}
     </div>
+    {% elif login_on %}<a class="btn" href="/logout">{{ _("logout") }}</a>{% endif %}
   </div>
 </div>
-{% if demo %}<div class="ribbon">Демо-режим: данные выдуманы, чтобы показать, как будет выглядеть дашборд. Реальные проверки отключены.</div>{% endif %}
-<div class="ribbon rep" id="repRibbon" style="display:none"><span id="repText"></span><button id="backLive">Вернуться к живым данным</button></div>
+{% if demo %}<div class="ribbon">{{ _("demo_ribbon") }}</div>{% endif %}
+<div class="ribbon rep" id="repRibbon" style="display:none"><span id="repText"></span><button id="backLive">{{ _("back_live") }}</button></div>
 
 <section class="stage" id="stage">
-  <svg id="map" role="img" aria-label="Карта доступности"></svg>
-  <div class="zoomctl"><button id="zin" title="Приблизить">+</button><button id="zout" title="Отдалить">−</button><button id="zreset" title="Показать все регионы">⤢</button></div>
+  <svg id="map" role="img" aria-label="{{ _('map_aria') }}"></svg>
+  <div class="zoomctl"><button id="zin" title="{{ _('zoom_in') }}">+</button><button id="zout" title="{{ _('zoom_out') }}">−</button><button id="zreset" title="{{ _('zoom_reset') }}">⤢</button></div>
   <div class="popup" id="popup"></div>
   <div class="timebar">
     <div class="tb-top">
-      <button id="pDay" title="День назад (Shift + ←)">⏮</button>
-      <button id="pHour" title="Час назад (←)">◀</button>
-      <button id="play" title="Проиграть">▶︎ Играть</button>
-      <button id="nHour" title="Час вперёд (→)">▶</button>
-      <button id="nDay" title="День вперёд (Shift + →)">⏭</button>
+      <button id="pDay" title="{{ _('day_back') }}">⏮</button>
+      <button id="pHour" title="{{ _('hour_back') }}">◀</button>
+      <button id="play">{{ _("play") }}</button>
+      <button id="nHour" title="{{ _('hour_fwd') }}">▶</button>
+      <button id="nDay" title="{{ _('day_fwd') }}">⏭</button>
       <span class="tb-label" id="tLabel">—</span>
-      <button id="toNow">Сейчас</button>
-      <a class="btn" id="dlReport" href="#" title="Скачать отчёт за этот день">Отчёт за день ↓</a>
-      <span class="tb-hint">← → час · Shift + ← → день</span>
+      <button id="toNow">{{ _("now") }}</button>
+      <a class="btn" id="dlReport" href="#" title="{{ _('day_report_hint') }}">{{ _("day_report") }}</a>
+      <span class="tb-hint">{{ _("tb_hint") }}</span>
     </div>
     <div class="heat" id="heat"></div>
     <div class="days" id="days"></div>
@@ -191,14 +216,36 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
 </section>
 
 <section class="graphcard">
-  <h2>Связи прокси ↔ бренды</h2>
-  <div class="sub">Каждая линия — один прокси и один бренд (все его зеркала). Наведите на узел, чтобы увидеть его связи; нажмите на линию, чтобы увидеть, что сломано.</div>
+  <h2>{{ _("graph_title") }}</h2>
+  <div class="sub">{{ _("graph_sub") }}</div>
   <div class="gwrap"><svg id="graph"></svg><div class="popup" id="gpop"></div></div>
 </section>
 
 <script>
 const LIVE_REFRESH_MS = 60000;
-const RU = { ok: "работает", warn: "есть проблемы", bad: "не работает", proxy: "прокси не отвечает", nodata: "нет данных" };
+const L = {{ js_l | tojson }}, LANG = "{{ lang }}", ROLE = "{{ role }}";
+const RU = { ok: L.st_ok, warn: L.st_warn, bad: L.st_bad, proxy: L.st_proxy, nodata: L.st_nodata };
+const fmt = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
+const PR = new Intl.PluralRules(LANG);
+const pl = (base, n) => fmt(L[base + "_" + PR.select(n)] || L[base + "_other"], { n });
+const regionName = (() => { try { const dn = new Intl.DisplayNames([LANG], { type: "region" }); return c => { try { return dn.of(c); } catch (_) { return c; } }; } catch (_) { return c => c; } })();
+// Время показываем по часам зрителя: сегодня только часы и минуты, иначе ещё и дата.
+function tm(iso) {
+  if (!iso) return "";
+  const d = new Date(iso); if (isNaN(d)) return "";
+  const today = new Date().toDateString() === d.toDateString();
+  return d.toLocaleString(LANG, today ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+function relTime(iso) {
+  const d = new Date(iso); if (isNaN(d)) return "";
+  const rtf = new Intl.RelativeTimeFormat(LANG, { numeric: "auto" });
+  const mins = Math.round((d - Date.now()) / 60000);
+  if (Math.abs(mins) < 60) return rtf.format(mins, "minute");
+  const h = Math.round(mins / 60);
+  if (Math.abs(h) < 24) return rtf.format(h, "hour");
+  return rtf.format(Math.round(h / 24), "day");
+}
+const statusName = st => L[st] || st;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c; };
 
@@ -228,9 +275,9 @@ async function show(i) {
   if (!s) return;
   snap = s;
   const isNow = mode === "live" && idx === frames.length - 1;
-  document.getElementById("tLabel").textContent = isNow ? "Сейчас" : (frames[idx].label || s.label);
+  document.getElementById("tLabel").textContent = isNow ? L.now : (frames[idx].label || s.label);
   document.getElementById("liveDot").classList.toggle("hist", !isNow);
-  document.getElementById("subtitle").textContent = isNow ? "доступность сайтов по гео · онлайн" : "история · " + (frames[idx].label || "");
+  document.getElementById("subtitle").textContent = isNow ? L.brand_tagline : fmt(L.subtitle_history, { label: frames[idx].label || "" });
   const day = frames[idx].day || (s.at || "").slice(0, 10);
   const dl = document.getElementById("dlReport");
   dl.style.display = mode === "live" && day ? "" : "none";
@@ -244,8 +291,8 @@ async function show(i) {
 async function initLive() {
   mode = "live";
   document.getElementById("repRibbon").style.display = "none";
-  const tl = await (await fetch("/api/timeline?days=7", { cache: "no-store" })).json();
-  frames = tl.frames.concat([{ at: null, label: "Сейчас", day: tl.frames.length ? tl.frames[tl.frames.length - 1].day : null, heat: "now" }]);
+  const tl = ROLE === "admin" ? await (await fetch("/api/timeline?days=7", { cache: "no-store" })).json() : { frames: [] };
+  frames = tl.frames.concat([{ at: null, label: L.now, day: tl.frames.length ? tl.frames[tl.frames.length - 1].day : null, heat: "now" }]);
   renderHeat();
   await show(frames.length - 1);
 }
@@ -304,7 +351,7 @@ function renderCountries() {
     .on("mouseenter", null);
   const lab = d3.select("#labels").selectAll("text").data(snap.countries, c => c.code).join("text")
     .attr("class", "clabel").attr("text-anchor", "middle")
-    .text(c => c.name);
+    .text(c => regionName(c.code));
   // Подписи раскладываем так, чтобы они не закрывали точки и друг друга:
   // пробуем центр страны, потом над ней, под ней, слева и справа.
   const feats = d3.select("#land").selectAll("path").data();
@@ -317,7 +364,7 @@ function renderCountries() {
     const part = mainPart(f);
     const [cx, cy] = path.centroid(part);
     const [[bx0, by0], [bx1, by1]] = path.bounds(part);
-    const w = c.name.length * 9.5 + 10, h = 16;
+    const w = regionName(c.code).length * 9.5 + 10, h = 16;
     const cands = [[cx, cy], [cx, by0 - 10], [cx, by1 + 16], [bx0 - w / 2 - 6, cy], [bx1 + w / 2 + 6, cy], [cx, cy + 22], [cx, cy - 22]];
     let best = cands[0];
     for (const [x, y] of cands) {
@@ -403,22 +450,23 @@ function proxyCard(d, closable) {
   const links = snap.links.filter(l => l.proxy === d.id);
   const sites = new Map(snap.sites.map(s => [s.id, s]));
   const ICON = { ok: "✓", bad: "✕", warn: "!", proxy: "?", nodata: "…" };
-  let h = `<div class="pop-head"><span class="sdot ${d.state}"></span><b>${esc(d.city || d.country_name || d.label)}</b><span style="color:var(--muted)">${d.city ? esc(d.country_name) : ""}</span>
+  let h = `<div class="pop-head"><span class="sdot ${d.state}"></span><b>${esc(d.city || regionName(d.country) || d.label)}${d.isp ? " · " + esc(d.isp) : ""}</b><span style="color:var(--muted)">${d.city ? esc(regionName(d.country)) : ""}</span>
     ${closable ? `<button class="x" onclick="closePopup()">✕</button>` : ""}</div>
-    <div class="pop-sub">${snap.updated ? "проверено " + esc(snap.updated) : "ещё не проверялось"}</div>`;
-  if (d.proxy_reason) h += `<div class="prob"><div class="r">Прокси не ответил: ${esc(d.proxy_reason)}</div><div class="m">Сайты через него сейчас не проверить. Это не значит, что они недоступны.</div></div>`;
+    <div class="pop-sub">${snap.updated_ts ? esc(fmt(L.checked_at, { time: tm(snap.updated_ts) })) : esc(L.never_checked)}</div>`;
+  if (d.proxy_reason) h += `<div class="prob"><div class="r">${esc(fmt(L.proxy_down_title, { reason: d.proxy_reason }))}</div><div class="m">${esc(L.proxy_down_note)}</div></div>`;
   for (const l of links) {
     const bad = l.mirrors.filter(m => m.state === "bad" || m.state === "warn").length;
-    const summary = l.state === "ok" ? "всё открывается" : bad ? `не открывается ${bad} из ${l.mirrors.length}` : RU[l.state];
+    const summary = l.state === "ok" ? L.site_all_ok : bad ? fmt(L.site_some_down, { n: bad, total: l.mirrors.length }) : RU[l.state];
     h += `<div class="sitehead"><span>${esc(sites.get(l.site)?.label || l.site)}</span><span class="pill ${l.state}">${summary}</span></div><div class="mlist">`;
     for (const m of l.mirrors) {
-      const link = m.shot_id || m.result_id;
-      const st = m.state === "ok" ? `открывается${m.http ? " · " + m.http : ""}` : esc(m.status_ru);
+      const st = m.state === "ok" ? `${esc(L.mirror_ok)}${m.http ? " · " + m.http : ""}` : esc(m.state === "proxy" ? L.st_proxy : m.state === "nodata" ? L.never_checked : statusName(m.status));
+      // зрителю открываем сам скриншот, администратору страницу с подробностями
+      const link = ROLE === "admin" ? ((m.shot_id || m.result_id) ? "/result/" + (m.shot_id || m.result_id) : null) : (m.shot ? "/shot/" + encodeURI(m.shot) : null);
       h += `<div class="mrow ${m.state}"><span class="ic ${m.state}">${ICON[m.state] || "?"}</span>
-        <span class="host" title="${esc(m.mirror)}">${esc(m.host)}${m.role === "запасное" ? "<small>запасное</small>" : ""}${m.page ? `<small>${esc(m.page)}</small>` : ""}</span>
-        <span class="st">${link ? `<a href="/result/${link}" target="_blank" title="Подробности и скриншот">${st}</a>` : st}</span></div>`;
+        <span class="host" title="${esc(m.mirror)}">${esc(m.host)}${m.role_code === "backup" ? `<small>${esc(L.backup)}</small>` : ""}${m.page ? `<small>${esc(m.page)}</small>` : ""}</span>
+        <span class="st">${link ? `<a href="${link}" target="_blank" title="${esc(L.details_shot)}">${st}</a>` : st}${m.ts ? `<br><small>${esc(tm(m.ts))}</small>` : ""}</span></div>`;
       if (m.state === "bad" || m.state === "warn") {
-        h += `<div class="prob"><div class="r">${esc(m.reason)}</div>${m.shot_id ? `<a href="/result/${m.shot_id}" target="_blank" title="Что видит пользователь"><img loading="lazy" src="/shot/${encodeURI(m.shot)}" alt="скриншот"></a>` : ""}</div>`;
+        h += `<div class="prob"><div class="r">${esc(m.reason)}</div>${m.shot ? `<a href="${ROLE === "admin" ? "/result/" + m.shot_id : "/shot/" + encodeURI(m.shot)}" target="_blank" title="${esc(L.what_user_sees)}"><img loading="lazy" src="/shot/${encodeURI(m.shot)}" alt="${esc(L.screenshot)}"></a>` : ""}</div>`;
       }
     }
     h += `</div>`;
@@ -426,9 +474,9 @@ function proxyCard(d, closable) {
   return h;
 }
 function probHtml(p) {
-  return `<div class="prob"><div class="m">${esc(p.mirror)} · ${esc(p.role)} · ${esc(p.when)}${p.quick ? " · быстрая проверка" : ""}</div>
-    <div class="r"><span class="pill ${p.state}">${esc(p.status_ru)}</span> ${esc(p.reason)}</div>
-    ${p.shot ? `<a href="/result/${p.shot_id}" target="_blank" title="Что видит пользователь"><img loading="lazy" src="/shot/${encodeURI(p.shot)}" alt="скриншот"></a>` : `<a href="/result/${p.result_id}" target="_blank">подробнее</a>`}</div>`;
+  return `<div class="prob"><div class="m">${esc(p.mirror)} · ${esc(L[p.role_code] || p.role)} · ${esc(tm(p.ts))}${p.quick ? " · " + esc(L.quick_check) : ""}</div>
+    <div class="r"><span class="pill ${p.state}">${esc(statusName(p.status))}</span> ${esc(p.reason)}</div>
+    ${p.shot ? `<a href="${ROLE === "admin" ? "/result/" + p.shot_id : "/shot/" + encodeURI(p.shot)}" target="_blank" title="${esc(L.what_user_sees)}"><img loading="lazy" src="/shot/${encodeURI(p.shot)}" alt="${esc(L.screenshot)}"></a>` : ROLE === "admin" ? `<a href="/result/${p.result_id}" target="_blank">${esc(L.more_details)}</a>` : ""}</div>`;
 }
 function openPopupFor(id, isPinned) {
   const d = snap.dots.find(x => x.id === id);
@@ -447,7 +495,8 @@ function positionPopup(id) {
   let left = x + 18, top = y - 30;
   if (left + pw > W - 60) left = x - pw - 18;
   if (left < 8) left = 8;
-  top = Math.max(8, Math.min(top, H - ph - 120));
+  const bottom = document.body.classList.contains("adv") ? 120 : 12;
+  top = Math.max(8, Math.min(top, H - ph - bottom));
   popup.style.left = left + "px"; popup.style.top = top + "px";
 }
 function closePopup() { popup.classList.remove("show"); if (pinned) { pinned = null; renderDots(); } }
@@ -455,30 +504,55 @@ window.closePopup = closePopup;
 
 // ---------- шапка ----------
 function renderKpis() {
-  const s = snap.summary;
-  document.getElementById("kpis").innerHTML = `
-    <div class="kpi ${s.problems ? "bad" : "ok"}"><b>${s.ok} из ${s.pairs}</b><span>зеркал открываются</span></div>
-    ${s.proxy ? `<div class="kpi gray"><b>${s.proxy}</b><span>не проверено: прокси</span></div>` : ""}
-    <div class="kpi gray"><b>${esc(snap.updated || "—")}</b><span>последняя проверка</span></div>`;
+  const s = snap.summary, btn = document.getElementById("alarmBtn");
+  const bad = s.problems;
+  let cls = "ok", text;
+  if (!snap.updated_ts) { cls = "nodata"; text = L.status_nodata; }
+  else if (bad) { cls = snap.links.some(l => l.state === "bad") ? "bad" : "warn"; text = fmt(L.status_problems, { n: bad, total: s.pairs }); }
+  else text = s.pairs === 1 ? L.status_all_ok_one : fmt(L.status_all_ok, { total: s.pairs });
+  btn.className = "spill " + cls;
+  document.getElementById("statusText").textContent = text;
+  renderStatusLine();
 }
+// Строка под статусом: когда была последняя проверка, когда следующая, или ход текущей проверки.
+function renderStatusLine() {
+  const el = document.getElementById("statusLine");
+  if (!snap) return;
+  const parts = [];
+  const live = mode === "live" && idx === frames.length - 1;
+  if (live && snap.progress) {
+    const p = snap.progress, pct = p.total ? Math.round(100 * p.done / p.total) : 5;
+    el.innerHTML = `<span>${esc(fmt(L.running_progress, { done: p.done, total: p.total || "…" }))}</span><span class="prog"><i style="width:${pct}%"></i></span>`;
+    return;
+  }
+  if (snap.updated_ts) parts.push(esc(fmt(L.last_check, { time: tm(snap.updated_ts) })) + ` <span style="opacity:.7">(${esc(relTime(snap.updated_ts))})</span>`);
+  if (live) {
+    if (snap.next_ts) {
+      const mins = Math.ceil((new Date(snap.next_ts) - Date.now()) / 60000);
+      parts.push(esc(mins >= 1 ? fmt(L.next_check, { mins }) : L.next_check_soon));
+    } else if (snap.manual_only !== undefined) parts.push(esc(L.next_manual));
+    if (snap.summary.proxy) parts.push(esc(fmt(L.status_proxy, { n: snap.summary.proxy })));
+  }
+  el.innerHTML = parts.join(" · ");
+}
+setInterval(renderStatusLine, 20000);
 function renderAlarms() {
   const items = [];
   for (const l of snap.links) for (const p of l.problems) items.push({ ...p, proxy: l.proxy });
   items.sort((a, b) => (b.state === "bad") - (a.state === "bad"));
   const btn = document.getElementById("alarmBtn"), list = document.getElementById("alarmList");
-  btn.className = "chip-alarm" + (items.length ? "" : " none");
-  btn.textContent = items.length ? `⚠ ${items.length} ${plural(items.length, "тревога", "тревоги", "тревог")}` : "Тревог нет";
+
   const dots = new Map(snap.dots.map(d => [d.id, d]));
   list.innerHTML = items.map((a, i) => `<div class="dd-item" data-proxy="${esc(a.proxy)}">
-    <div><span class="pill ${a.state}">${esc(a.status_ru)}</span> <b>${esc(a.site)}</b> · ${esc(dots.get(a.proxy)?.city || a.proxy)}</div>
-    <div style="color:var(--muted);font-size:12px">${esc(a.mirror)} · ${esc(a.reason)}</div></div>`).join("") || `<div class="dd-item">Все зеркала открываются со всех гео.</div>`;
+    <div><span class="pill ${a.state}">${esc(statusName(a.status))}</span> <b>${esc(a.site)}</b> · ${esc([dots.get(a.proxy)?.city || regionName(dots.get(a.proxy)?.country) || a.proxy, dots.get(a.proxy)?.isp].filter(Boolean).join(" · "))}</div>
+    <div style="color:var(--muted);font-size:12px">${esc(a.mirror)} · ${esc(a.reason)}</div></div>`).join("") || `<div class="dd-item">${esc(L.alarms_none)}</div>`;
   list.querySelectorAll("[data-proxy]").forEach(el => el.onclick = async () => {
     list.classList.remove("open");
     pinned = el.dataset.proxy; renderDots();
     await zoomToDot(pinned); openPopupFor(pinned, true);
   });
 }
-document.getElementById("alarmBtn").onclick = ev => { ev.stopPropagation(); document.getElementById("alarmList").classList.toggle("open"); };
+document.getElementById("alarmBtn").onclick = ev => { ev.stopPropagation(); if (snap && snap.summary.problems) document.getElementById("alarmList").classList.toggle("open"); };
 document.addEventListener("click", ev => { if (!ev.target.closest("#alarmList")) document.getElementById("alarmList").classList.remove("open"); });
 
 // ---------- граф связей ----------
@@ -529,7 +603,7 @@ function renderGraph() {
     const t = n.append("text").attr("x", xL - 14).attr("y", r.y + 4).attr("text-anchor", "end");
     t.append("tspan").text(p.city || p.id);
     if (dup) t.append("tspan").attr("class", "cnt").attr("dx", 6).text(p.id);
-    if (!narrow) pillSvg(n, xL - 14 - t.node().getComputedTextLength() - 10, r.y, p.proxy_reason ? "не отвечает" : p.state === "ok" ? "работает" : RU[p.state], p.state, "end");
+    if (!narrow) pillSvg(n, xL - 14 - t.node().getComputedTextLength() - 10, r.y, p.proxy_reason ? RU.proxy : RU[p.state], p.state, "end");
     n.on("mouseenter", () => focusGraph(p.id, null)).on("mouseleave", () => focusGraph())
       .on("click", async () => { pinned = p.id; renderDots(); stage.scrollIntoView({ behavior: "smooth" }); await zoomToDot(p.id); openPopupFor(p.id, true); });
   }
@@ -539,8 +613,8 @@ function renderGraph() {
     const n = g.append("g").attr("class", "gnode").attr("data-s", s.id);
     n.append("circle").attr("cx", xR).attr("cy", yy).attr("r", 9).attr("fill", `var(--${s.state === "proxy" ? "proxy" : s.state})`);
     const t1 = n.append("text").attr("x", xR + 16).attr("y", yy - 3).text(s.label).style("font-weight", 700);
-    const t2 = n.append("text").attr("class", "cnt").attr("x", xR + 16).attr("y", yy + 13).text(`${s.mirrors} ${plural(s.mirrors, "зеркало", "зеркала", "зеркал")} · ${s.ok}/${s.total} ок`);
-    if (!narrow) pillSvg(n, xR + 16 + Math.max(t1.node().getComputedTextLength(), t2.node().getComputedTextLength()) + 12, yy, s.state === "ok" ? "работает" : RU[s.state], s.state, "start");
+    const t2 = n.append("text").attr("class", "cnt").attr("x", xR + 16).attr("y", yy + 13).text(fmt(L.mirrors_ok_count, { n: s.mirrors, ok: s.ok, total: s.total }));
+    if (!narrow) pillSvg(n, xR + 16 + Math.max(t1.node().getComputedTextLength(), t2.node().getComputedTextLength()) + 12, yy, RU[s.state], s.state, "start");
     n.on("mouseenter", () => focusGraph(null, s.id)).on("mouseleave", () => focusGraph());
   }
 }
@@ -561,9 +635,9 @@ function focusGraph(pid, sid) {
 function openLinkPop(ev, l) {
   const pop = document.getElementById("gpop");
   const d = snap.dots.find(x => x.id === l.proxy), s = snap.sites.find(x => x.id === l.site);
-  let h = `<div class="pop-head"><span class="sdot ${l.state}"></span><b>${esc(s?.label)} · ${esc(d?.city)}</b><button class="x" onclick="this.closest('.popup').classList.remove('show')">✕</button></div>
-    <div class="pop-sub">прокси ${esc(l.proxy)} · ${l.state === "proxy" ? "прокси не отвечает" : `работает ${l.ok} из ${l.total}`}</div>`;
-  h += l.problems.map(probHtml).join("") || `<div class="pop-sub">Все зеркала открываются.</div>`;
+  let h = `<div class="pop-head"><span class="sdot ${l.state}"></span><b>${esc(s?.label)} · ${esc(d?.city || regionName(d?.country))}</b><button class="x" onclick="this.closest('.popup').classList.remove('show')">✕</button></div>
+    <div class="pop-sub">${esc(L.proxy_word)} ${esc(l.proxy)} · ${l.state === "proxy" ? esc(L.st_proxy) : esc(fmt(L.works_n_of, { ok: l.ok, total: l.total }))}</div>`;
+  h += l.problems.map(probHtml).join("") || `<div class="pop-sub">${esc(L.all_mirrors_open)}</div>`;
   pop.innerHTML = h; pop.classList.add("show");
   const r = pop.parentNode.getBoundingClientRect();
   let x = ev.clientX - r.left + 12, y = ev.clientY - r.top - 20;
@@ -593,7 +667,7 @@ function stepDay(dir) {
   else { while (j < frames.length - 1 && (frames[j].day || "") === curDay) j++; }
   show(j);
 }
-function stop() { if (playing) { clearInterval(playing); playing = null; document.getElementById("play").textContent = "▶︎ Играть"; } }
+function stop() { if (playing) { clearInterval(playing); playing = null; document.getElementById("play").textContent = L.play; } }
 document.getElementById("pHour").onclick = () => step(-1);
 document.getElementById("nHour").onclick = () => step(1);
 document.getElementById("pDay").onclick = () => stepDay(-1);
@@ -602,7 +676,7 @@ document.getElementById("toNow").onclick = () => { stop(); if (mode !== "live") 
 document.getElementById("play").onclick = () => {
   if (playing) return stop();
   if (idx >= frames.length - 1) idx = Math.max(0, frames.length - 25);
-  document.getElementById("play").textContent = "❚❚ Пауза";
+  document.getElementById("play").textContent = L.pause;
   playing = setInterval(() => { if (idx >= frames.length - 1) return stop(); show(idx + 1); }, 700);
 };
 document.addEventListener("keydown", ev => {
@@ -614,7 +688,8 @@ document.addEventListener("keydown", ev => {
 });
 
 // загрузка ежедневных отчётов
-document.getElementById("files").onchange = async ev => {
+const filesEl = document.getElementById("files");
+if (filesEl) filesEl.onchange = async ev => {
   const out = [];
   let n = 0;
   for (const f of ev.target.files) {
@@ -626,12 +701,12 @@ document.getElementById("files").onchange = async ev => {
     } catch (e) { console.error(f.name, e); }
   }
   ev.target.value = "";
-  if (!out.length) { alert("В файлах нет отчётов Site Checker"); return; }
+  if (!out.length) { alert(L.no_reports); return; }
   stop();
   out.sort((a, b) => a.at.localeCompare(b.at));
   frames = out; mode = "reports";
   const days = [...new Set(out.map(f => f.day))];
-  document.getElementById("repText").textContent = `Загружено отчётов: ${n} (${days[0]} — ${days[days.length - 1]}). Листайте стрелками.`;
+  document.getElementById("repText").textContent = fmt(L.reports_loaded, { n, from: days[0], to: days[days.length - 1] });
   document.getElementById("repRibbon").style.display = "flex";
   renderHeat(); await show(0);
 };
@@ -640,16 +715,18 @@ document.getElementById("backLive").onclick = () => { stop(); initLive(); };
 // ---------- меню «Ещё» и режим истории ----------
 function setAdv(on) {
   document.body.classList.toggle("adv", on);
-  document.getElementById("advState").textContent = on ? "вкл" : "выкл";
+  const st = document.getElementById("advState"); if (st) st.textContent = on ? L.on : L.off;
   try { localStorage.setItem("sc-adv", on ? "1" : ""); } catch (_) {}
   if (!frames.length) return;
   if (!on) { stop(); if (mode !== "live") initLive(); else if (idx !== frames.length - 1) show(frames.length - 1); }
 }
-let advInit = false; try { advInit = localStorage.getItem("sc-adv") === "1"; } catch (_) {}
+let advInit = false; try { advInit = ROLE === "admin" && localStorage.getItem("sc-adv") === "1"; } catch (_) {}
 setAdv(advInit);
-document.getElementById("advToggle").onclick = () => setAdv(!document.body.classList.contains("adv"));
-document.getElementById("moreBtn").onclick = ev => { ev.stopPropagation(); document.getElementById("moreMenu").classList.toggle("open"); };
-document.addEventListener("click", ev => { if (!ev.target.closest("#moreMenu, #moreBtn")) document.getElementById("moreMenu").classList.remove("open"); });
+if (ROLE === "admin") {
+  document.getElementById("advToggle").onclick = () => setAdv(!document.body.classList.contains("adv"));
+  document.getElementById("moreBtn").onclick = ev => { ev.stopPropagation(); document.getElementById("moreMenu").classList.toggle("open"); };
+  document.addEventListener("click", ev => { if (!ev.target.closest("#moreMenu, #moreBtn")) document.getElementById("moreMenu").classList.remove("open"); });
+}
 
 // ---------- старт ----------
 document.getElementById("zin").onclick = () => svg.transition().call(zoom.scaleBy, 1.6);
@@ -666,10 +743,21 @@ window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTi
   setInterval(async () => {
     if (mode !== "live" || idx !== frames.length - 1 || playing) return;
     const keepPinned = pinned;
-    const tl = await (await fetch("/api/timeline?days=7", { cache: "no-store" })).json();
-    frames = tl.frames.concat([{ at: null, label: "Сейчас", day: frames[frames.length - 1].day, heat: "now" }]);
+    const tl = ROLE === "admin" ? await (await fetch("/api/timeline?days=7", { cache: "no-store" })).json() : { frames: [] };
+    frames = tl.frames.concat([{ at: null, label: L.now, day: frames[frames.length - 1].day, heat: "now" }]);
     renderHeat(); pinned = keepPinned; await show(frames.length - 1);
   }, LIVE_REFRESH_MS);
+  // Пока идёт проверка, обновляем статус часто, чтобы был виден ход проверки.
+  let wasRunning = false;
+  setInterval(async () => {
+    if (mode !== "live" || idx !== frames.length - 1 || !(snap && snap.progress) && !wasRunning) return;
+    const s = await (await fetch("/api/map", { cache: "no-store" })).json();
+    wasRunning = !!s.progress;
+    frames[frames.length - 1].snapshot = null;
+    snap = s; renderKpis(); renderDots(); renderCountries(); renderAlarms();
+    if (pinned) openPopupFor(pinned, true);
+    if (!s.progress) document.querySelectorAll('#runBtn').forEach(b => { b.disabled = false; b.textContent = L.check_now; });
+  }, 4000);
 })();
 </script>
 </body>

@@ -51,6 +51,8 @@ class Proxy(BaseModel):
     id: str
     country: str = ""
     city: str = ""
+    # Провайдер (ISP), через которого выходит прокси: подпись на карте, например "Jio".
+    isp: str = ""
     # host:port:user:pass  |  host:port  |  http://user:pass@host:port  |  пусто = без прокси
     proxy: str = ""
     # Координаты точки на карте, если город не из встроенного справочника.
@@ -120,7 +122,7 @@ class Proxy(BaseModel):
         return p
 
     def label(self) -> str:
-        loc = " / ".join(x for x in (self.country, self.city) if x)
+        loc = " / ".join(x for x in (self.country, self.city, self.isp) if x)
         return loc or self.id
 
 
