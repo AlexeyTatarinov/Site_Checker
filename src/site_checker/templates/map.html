@@ -38,6 +38,25 @@ button[disabled] { opacity: .5; cursor: default; }
 .dd-item { padding: 10px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .dd-item:hover { background: var(--panel-2); }
 .dd-item:last-child { border-bottom: 0; }
+/* История (машина времени, отчёты, граф) спрятана, пока не включена в меню «Ещё» */
+body:not(.adv) .stage { height: calc(100vh - 68px); }
+@media (max-width: 700px) { body:not(.adv) .stage { height: calc(100vh - 150px); } }
+body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { display: none !important; }
+.menu { width: 230px; }
+.menu .dd-item { display: flex; justify-content: space-between; align-items: center; color: var(--text); text-decoration: none; }
+.mlist { margin: 2px 0 6px; }
+.mrow { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; padding: 6px 2px; border-top: 1px solid var(--line); font-size: 13px; }
+.mrow:first-child { border-top: 0; }
+.mrow .ic { width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; color: #08101e; }
+.mrow .ic.ok { background: var(--ok); } .mrow .ic.bad { background: var(--bad); } .mrow .ic.warn { background: var(--warn); }
+.mrow .ic.proxy, .mrow .ic.nodata { background: var(--nodata); color: #b7c3d6; }
+.mrow .host { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .host small { color: var(--muted); font-weight: 500; margin-left: 6px; }
+.mrow .st { font-size: 12px; color: var(--muted); white-space: nowrap; text-align: right; }
+.mrow .st a { color: var(--muted); }
+.mrow.bad .st, .mrow.warn .st { color: #fda4af; }
+.sitehead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0 2px; font-weight: 700; }
+.popup { max-height: calc(100% - 24px); overflow: auto; }
 .ribbon { padding: 8px 20px; font-size: 13px; background: #2a1d05; color: #fcd34d; border-bottom: 1px solid #4a3508; }
 .ribbon.rep { background: #0f1d3a; color: #a9c1ff; border-color: #1e3466; display: flex; gap: 12px; align-items: center; }
 
@@ -137,10 +156,14 @@ button[disabled] { opacity: .5; cursor: default; }
   <div class="actions">
     <button class="chip-alarm none" id="alarmBtn">Тревог нет</button>
     <div class="dropdown" id="alarmList"></div>
-    <a class="btn" href="/table">Таблица</a>
-    {% if not demo %}<a class="btn" href="/settings">Настройки</a>{% endif %}
-    <label class="btn" title="Загрузить ежедневные отчёты (.json) и пролистать их">Загрузить отчёты<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
     {% if not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button></form>{% endif %}
+    <button id="moreBtn" title="Ещё">Ещё ▾</button>
+    <div class="dropdown menu" id="moreMenu">
+      <a class="dd-item" href="/table">Таблица всех зеркал</a>
+      {% if not demo %}<a class="dd-item" href="/settings">Настройки</a>{% endif %}
+      <div class="dd-item" id="advToggle">История по дням <span id="advState">выкл</span></div>
+      <label class="dd-item adv-only" title="Загрузить ежедневные отчёты (.json) и пролистать их">Загрузить отчёты…<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
+    </div>
   </div>
 </div>
 {% if demo %}<div class="ribbon">Демо-режим: данные выдуманы, чтобы показать, как будет выглядеть дашборд. Реальные проверки отключены.</div>{% endif %}
@@ -379,16 +402,26 @@ function zoomToDot(id) {
 function proxyCard(d, closable) {
   const links = snap.links.filter(l => l.proxy === d.id);
   const sites = new Map(snap.sites.map(s => [s.id, s]));
-  let h = `<div class="pop-head"><span class="sdot ${d.state}"></span><b>${esc(d.city || d.label)}</b><span style="color:var(--muted)">${esc(d.country_name)}</span>
+  const ICON = { ok: "✓", bad: "✕", warn: "!", proxy: "?", nodata: "…" };
+  let h = `<div class="pop-head"><span class="sdot ${d.state}"></span><b>${esc(d.city || d.country_name || d.label)}</b><span style="color:var(--muted)">${d.city ? esc(d.country_name) : ""}</span>
     ${closable ? `<button class="x" onclick="closePopup()">✕</button>` : ""}</div>
-    <div class="pop-sub">прокси ${esc(d.id)} · ${d.proxy_reason ? "не отвечает" : `работает ${d.ok} из ${d.total} ${plural(d.total, "проверки", "проверок", "проверок")}`}</div>`;
-  if (d.proxy_reason) h += `<div class="prob"><div class="r">${esc(d.proxy_reason)}</div><div class="m">Сайты через этот прокси сейчас не проверить. Это не значит, что они недоступны.</div></div>`;
+    <div class="pop-sub">${snap.updated ? "проверено " + esc(snap.updated) : "ещё не проверялось"}</div>`;
+  if (d.proxy_reason) h += `<div class="prob"><div class="r">Прокси не ответил: ${esc(d.proxy_reason)}</div><div class="m">Сайты через него сейчас не проверить. Это не значит, что они недоступны.</div></div>`;
   for (const l of links) {
-    const okPct = l.total ? (100 * l.ok) / l.total : 0, badPct = l.total ? (100 * l.problems.length) / l.total : 0;
-    h += `<div class="brandrow"><span>${esc(sites.get(l.site)?.label || l.site)}</span>
-      <span class="mbar"><i style="width:${okPct}%;background:var(--ok)"></i><i style="width:${badPct}%;background:var(--${l.state === "warn" ? "warn" : "bad"})"></i></span>
-      <span class="pill ${l.state}">${l.state === "ok" ? `${l.ok}/${l.total}` : RU[l.state]}</span></div>`;
-    for (const p of l.problems) h += probHtml(p);
+    const bad = l.mirrors.filter(m => m.state === "bad" || m.state === "warn").length;
+    const summary = l.state === "ok" ? "всё открывается" : bad ? `не открывается ${bad} из ${l.mirrors.length}` : RU[l.state];
+    h += `<div class="sitehead"><span>${esc(sites.get(l.site)?.label || l.site)}</span><span class="pill ${l.state}">${summary}</span></div><div class="mlist">`;
+    for (const m of l.mirrors) {
+      const link = m.shot_id || m.result_id;
+      const st = m.state === "ok" ? `открывается${m.http ? " · " + m.http : ""}` : esc(m.status_ru);
+      h += `<div class="mrow ${m.state}"><span class="ic ${m.state}">${ICON[m.state] || "?"}</span>
+        <span class="host" title="${esc(m.mirror)}">${esc(m.host)}${m.role === "запасное" ? "<small>запасное</small>" : ""}${m.page ? `<small>${esc(m.page)}</small>` : ""}</span>
+        <span class="st">${link ? `<a href="/result/${link}" target="_blank" title="Подробности и скриншот">${st}</a>` : st}</span></div>`;
+      if (m.state === "bad" || m.state === "warn") {
+        h += `<div class="prob"><div class="r">${esc(m.reason)}</div>${m.shot_id ? `<a href="/result/${m.shot_id}" target="_blank" title="Что видит пользователь"><img loading="lazy" src="/shot/${encodeURI(m.shot)}" alt="скриншот"></a>` : ""}</div>`;
+      }
+    }
+    h += `</div>`;
   }
   return h;
 }
@@ -424,10 +457,9 @@ window.closePopup = closePopup;
 function renderKpis() {
   const s = snap.summary;
   document.getElementById("kpis").innerHTML = `
-    <div class="kpi ok"><b>${s.ok}/${s.pairs}</b><span>в порядке</span></div>
-    <div class="kpi ${s.problems ? "bad" : "ok"}"><b>${s.problems}</b><span>${plural(s.problems, "проблема", "проблемы", "проблем")}</span></div>
-    <div class="kpi gray"><b>${snap.dots.filter(d => d.proxy_reason).length}</b><span>прокси не отвечают</span></div>
-    <div class="kpi gray"><b>${esc(snap.updated || "—")}</b><span>последний результат</span></div>`;
+    <div class="kpi ${s.problems ? "bad" : "ok"}"><b>${s.ok} из ${s.pairs}</b><span>зеркал открываются</span></div>
+    ${s.proxy ? `<div class="kpi gray"><b>${s.proxy}</b><span>не проверено: прокси</span></div>` : ""}
+    <div class="kpi gray"><b>${esc(snap.updated || "—")}</b><span>последняя проверка</span></div>`;
 }
 function renderAlarms() {
   const items = [];
@@ -575,6 +607,7 @@ document.getElementById("play").onclick = () => {
 };
 document.addEventListener("keydown", ev => {
   if (ev.target.closest("input, textarea")) return;
+  if (!document.body.classList.contains("adv") && ev.key !== "Escape") return;
   if (ev.key === "ArrowLeft") { ev.preventDefault(); ev.shiftKey ? stepDay(-1) : step(-1); }
   if (ev.key === "ArrowRight") { ev.preventDefault(); ev.shiftKey ? stepDay(1) : step(1); }
   if (ev.key === "Escape") closePopup();
@@ -603,6 +636,20 @@ document.getElementById("files").onchange = async ev => {
   renderHeat(); await show(0);
 };
 document.getElementById("backLive").onclick = () => { stop(); initLive(); };
+
+// ---------- меню «Ещё» и режим истории ----------
+function setAdv(on) {
+  document.body.classList.toggle("adv", on);
+  document.getElementById("advState").textContent = on ? "вкл" : "выкл";
+  try { localStorage.setItem("sc-adv", on ? "1" : ""); } catch (_) {}
+  if (!frames.length) return;
+  if (!on) { stop(); if (mode !== "live") initLive(); else if (idx !== frames.length - 1) show(frames.length - 1); }
+}
+let advInit = false; try { advInit = localStorage.getItem("sc-adv") === "1"; } catch (_) {}
+setAdv(advInit);
+document.getElementById("advToggle").onclick = () => setAdv(!document.body.classList.contains("adv"));
+document.getElementById("moreBtn").onclick = ev => { ev.stopPropagation(); document.getElementById("moreMenu").classList.toggle("open"); };
+document.addEventListener("click", ev => { if (!ev.target.closest("#moreMenu, #moreBtn")) document.getElementById("moreMenu").classList.remove("open"); });
 
 // ---------- старт ----------
 document.getElementById("zin").onclick = () => svg.transition().call(zoom.scaleBy, 1.6);

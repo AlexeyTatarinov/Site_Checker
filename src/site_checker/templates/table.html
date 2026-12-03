@@ -10,7 +10,6 @@
   </div>
   <div style="display:flex;gap:8px;align-items:center">
     {% if not demo %}<a href="/settings">Настройки</a>{% endif %}
-    <a href="/export.csv">Скачать CSV</a>
     {% if not demo %}<form method="post" action="/run" style="margin:0">
       <button {% if running %}disabled{% endif %}>{% if running %}Идёт проверка…{% else %}Проверить сейчас{% endif %}</button>
     </form>{% endif %}
@@ -96,14 +95,13 @@
 <div class="card">
   <h2>Последние прогоны</h2>
   <table>
-    <tr><th>#</th><th>Начало</th><th>Конец</th><th>Запуск</th><th>Проверок</th><th></th></tr>
+    <tr><th>#</th><th>Начало</th><th>Конец</th><th>Запуск</th><th>Проверок</th></tr>
     {% for run in runs %}
     <tr>
       <td>{{ run.id }}</td><td>{{ t(run.started_at) }}</td>
       <td>{{ t(run.finished_at) if run.finished_at else "идёт…" }}</td>
       <td>{{ {"schedule": "по расписанию", "manual": "вручную", "cli": "из консоли", "quick": "быстрая", "alarm": "по тревоге", "demo": "демо"}.get(run.trigger, run.trigger) }}</td>
       <td>{{ run.done }} / {{ run.total }}{% if run.error %} <span class="badge bad" title="{{ run.error }}">ошибка</span>{% endif %}</td>
-      <td><a href="/export.csv?run={{ run.id }}">CSV</a></td>
     </tr>
     {% endfor %}
   </table>

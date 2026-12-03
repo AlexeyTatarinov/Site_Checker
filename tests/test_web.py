@@ -37,6 +37,8 @@ def test_dashboard_renders(tmp_path, monkeypatch):
     assert m["summary"]["pairs"] == 2 and m["summary"]["problems"] == 1
     assert m["dots"][0]["state"] == "bad" and m["countries"][0]["name"] == "Индия"
     assert m["links"][0]["state"] == "bad" and m["sites"][0]["state"] == "bad"
+    ms = {x["host"]: x for x in m["links"][0]["mirrors"]}
+    assert ms["a.com"]["state"] == "ok" and ms["b.com"]["state"] == "bad" and ms["b.com"]["reason"]
     past = c.get("/api/map", params={"at": "2026-12-01T09:00:00Z"}).json()
     assert past["summary"]["nodata"] == 2  # до первой проверки данных нет
     assert c.get("/api/timeline").status_code == 200

@@ -34,6 +34,13 @@ def _worst(states) -> str:
     return "nodata"
 
 
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    h = urlsplit(url).netloc or url
+    return h[4:] if h.startswith("www.") else h
+
+
 def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) -> dict:
     eff = storage.effective_latest(at)
     browser = {(r["site_id"], r["mirror"], r["page"], r["proxy_id"]): r
@@ -49,25 +56,43 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
         summary["pairs"] += 1
         lk = links.setdefault((j.proxy.id, j.site.id), {
             "proxy": j.proxy.id, "site": j.site.id, "ok": 0, "total": 0, "proxy_down": 0, "nodata": 0, "problems": [],
+            "mirrors": [],
         })
         lk["total"] += 1
         r = eff.get(j.key)
+        b = browser.get(j.key)
+        # Каждое зеркало по отдельности: для карточки точки на карте («какое зеркало работает»).
+        item = {
+            "mirror": j.mirror, "host": _host(j.mirror),
+            "role": "основное" if j.mirror_role == "main" else "запасное",
+            "page": j.page.label if len(j.site.pages) > 1 else "",
+            "state": "nodata", "status_ru": "ещё не проверялось", "http": None, "when": "", "reason": "",
+            "result_id": None, "shot_id": b["id"] if b and b.get("screenshot") else None,
+            "shot": b["screenshot"] if b and b.get("screenshot") else None,
+        }
+        lk["mirrors"].append(item)
         if not r:
             summary["nodata"] += 1
             lk["nodata"] += 1
             continue
+        item.update({
+            "status_ru": STATUS_RU.get(r["status"], r["status"]), "http": r.get("http_status"),
+            "when": fmt_time(r["ts"]), "reason": r["reasons"], "result_id": r["id"],
+        })
         last_ts = max(last_ts or r["ts"], r["ts"])
         if r["status"] == "Accessible":
+            item["state"] = "ok"
             summary["ok"] += 1
             lk["ok"] += 1
             continue
         if is_proxy_issue(r):
+            item.update({"state": "proxy", "status_ru": "прокси не ответил"})
             summary["proxy"] += 1
             lk["proxy_down"] += 1
             proxy_reason[j.proxy.id] = r["reasons"]
             continue
         summary["problems"] += 1
-        b = browser.get(j.key)
+        item["state"] = "bad" if r["status"] == "Inaccessible" else "warn"
         lk["problems"].append({
             "site": j.site.label,
             "mirror": j.mirror,
