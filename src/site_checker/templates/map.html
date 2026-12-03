@@ -106,6 +106,7 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
 .popup { position: absolute; z-index: 8; width: 340px; max-width: calc(100% - 24px); background: #0e1524f2; backdrop-filter: blur(10px); border: 1px solid #2a3a58; border-radius: 14px; box-shadow: 0 24px 60px #000a; padding: 12px 14px; display: none; }
 .popup.show { display: block; animation: pop .14s ease-out; }
 @keyframes pop { from { opacity: 0; transform: translateY(4px); } }
+@keyframes sheet { from { transform: translateY(40%); opacity: .4; } }
 .pop-head { display: flex; align-items: center; gap: 8px; }
 .pop-head b { font-size: 15px; }
 .pop-head .x { margin-left: auto; padding: 2px 8px; }
@@ -160,8 +161,28 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
 .gpill.bad rect { fill: #3d1016; } .gpill.bad text { fill: #fda4af; }
 .gpill.proxy rect, .gpill.nodata rect { fill: #1e283b; } .gpill.proxy text, .gpill.nodata text { fill: #b7c3d6; }
 .gwrap { position: relative; }
+/* Выбор страны поверх карты */
+.region { position: absolute; left: 16px; top: 16px; z-index: 5; }
+.region select { font: inherit; font-size: 14px; font-weight: 600; color: var(--text); background: #0e1524e6; backdrop-filter: blur(6px); border: 1px solid #2a3a58; border-radius: 10px; padding: 8px 32px 8px 12px; appearance: none; -webkit-appearance: none; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat; max-width: calc(100vw - 90px); }
+.popup .cgroup + .cgroup { margin-top: 10px; padding-top: 10px; border-top: 1px solid #2a3a58; }
+.sheet-grip { display: none; }
 @media (max-width: 700px) {
   .stage { height: 70vh; min-height: 420px; }
+  .bar { padding: 10px 12px; gap: 8px; }
+  .title .brand { font-size: 17px; }
+  .status { min-width: 0; flex: 1 1 100%; order: 3; }
+  .sline { font-size: 11px; }
+  .spill { font-size: 14px; padding: 6px 14px 6px 12px; }
+  .actions { width: 100%; justify-content: center; gap: 6px; order: 4; }
+  .actions button, .actions .btn { padding: 6px 10px; font-size: 13px; }
+  .bar .title { order: 1; }
+  /* Карточка точки на телефоне — шторка снизу */
+  .popup { position: fixed; left: 0 !important; right: 0; bottom: 0; top: auto !important; width: 100%; max-width: none; max-height: 50vh; border-radius: 18px 18px 0 0; padding: 6px 16px 18px; z-index: 30; }
+  .popup.show { animation: sheet .2s ease-out; }
+  .sheet-grip { display: block; width: 40px; height: 4px; border-radius: 2px; background: #3b4a66; margin: 2px auto 8px; }
+  .zoomctl { top: 64px; right: 12px; }
+  .region { left: 12px; top: 12px; }
   .kpis { gap: 14px; } .kpi b { font-size: 16px; }
   .tb-hint, .title small { display: none; } .tb-label { font-size: 15px; min-width: 0; }
   .dropdown { width: calc(100vw - 32px); }
@@ -199,6 +220,7 @@ body:not(.adv) .timebar, body:not(.adv) .graphcard, body:not(.adv) .adv-only { d
 
 <section class="stage" id="stage">
   <svg id="map" role="img" aria-label="{{ _('map_aria') }}"></svg>
+  <div class="region"><select id="regionSel" aria-label="{{ _('region_pick') }}"><option value="">🌍 {{ _("region_all") }}</option></select></div>
   <div class="zoomctl"><button id="zin" title="{{ _('zoom_in') }}">+</button><button id="zout" title="{{ _('zoom_out') }}">−</button><button id="zreset" title="{{ _('zoom_reset') }}">⤢</button></div>
   <div class="popup" id="popup"></div>
   <div class="timebar">
@@ -285,7 +307,7 @@ async function show(i) {
   const dl = document.getElementById("dlReport");
   dl.style.display = mode === "live" && day ? "" : "none";
   dl.href = "/api/report/" + day + ".json";
-  renderKpis(); renderDots(); renderCountries(); renderAlarms(); renderGraph(); renderHeatCursor();
+  renderKpis(); renderDots(); renderCountries(); renderAlarms(); renderGraph(); renderHeatCursor(); renderRegionSel();
   if (pinned) openPopupFor(pinned, true);
   // заранее подгружаем соседние часы, чтобы листание было мгновенным
   [idx - 1, idx + 1].forEach(j => { if (frames[j] && frames[j].at && !cache.has(frames[j].at)) loadFrame(j); });
@@ -315,7 +337,7 @@ function setupMap() {
   projection = d3.geoNaturalEarth1();
   const hlIds = new Set(snap.countries.map(c => c.numeric));
   const focus = feats.filter(f => hlIds.has(f.id));
-  const bottomPad = 110; // место под панель времени
+  const bottomPad = document.body.classList.contains("adv") ? 110 : 16; // место под панель времени
   if (focus.length) {
     const [[x0, y0], [x1, y1]] = d3.geoBounds({ type: "FeatureCollection", features: focus });
     focusBox = { type: "MultiPoint", coordinates: [[Math.max(x0 - 8, -180), Math.max(y0 - 6, -58)], [Math.min(x1 + 8, 180), Math.min(y1 + 6, 80)]] };
@@ -350,7 +372,7 @@ function renderCountries() {
   const hl = new Map(snap.countries.map(c => [c.numeric, c]));
   d3.select("#land").selectAll("path")
     .attr("class", d => "land" + (hl.has(d.id) ? " hl " + hl.get(d.id).state : ""))
-    .on("click", (ev, d) => { const c = hl.get(d.id); if (c) zoomToCountry(d); })
+    .on("click", (ev, d) => { const c = hl.get(d.id); if (c) { document.getElementById("regionSel").value = c.code; openRegion(c.code); } })
     .on("mouseenter", null);
   const lab = d3.select("#labels").selectAll("text").data(snap.countries, c => c.code).join("text")
     .attr("class", "clabel").attr("text-anchor", "middle")
@@ -408,7 +430,7 @@ function renderDots() {
     });
   g.attr("class", d => "pin " + d.state + (pinned === d.id ? " sel" : ""))
     .each(function (d) { this.__pos = pos.get(d.id); })
-    .on("mouseenter", (ev, d) => { clearTimeout(hoverTimer); if (!pinned) openPopupFor(d.id, false); })
+    .on("mouseenter", (ev, d) => { if (isMobile()) return; clearTimeout(hoverTimer); if (!pinned) openPopupFor(d.id, false); })
     .on("mouseleave", () => { if (!pinned) hoverTimer = setTimeout(closePopup, 250); })
     .on("click", (ev, d) => { ev.stopPropagation(); pinned = d.id; openPopupFor(d.id, true); renderDots(); });
   g.select(".pulse").style("display", d => (d.state === "bad" || d.state === "warn") ? null : "none");
@@ -435,8 +457,15 @@ function scaleMarks() {
 
 function zoomToCountry(f) {
   const [[x0, y0], [x1, y1]] = path.bounds(mainPart(f));
-  const k = Math.min(10, 0.7 / Math.max((x1 - x0) / W, (y1 - y0) / (H - 110)));
-  const t = d3.zoomIdentity.translate(W / 2, (H - 110) / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
+  const pad = document.body.classList.contains("adv") ? 110 : 0;
+  // На телефоне снизу шторка, сверху выбор страны: страну ставим в видимую полосу между ними.
+  const mob = isMobile(), top = mob ? 60 : 0;
+  // видимая часть карты над шторкой
+  const sheetTop = mob && popup.classList.contains("show") ? popup.getBoundingClientRect().top - stage.getBoundingClientRect().top : H - pad;
+  const usableH = Math.max(80, Math.min(H - pad, sheetTop) - top - 8);
+  const k = Math.min(10, 0.7 / Math.max((x1 - x0) / (W - (cxShift())), (y1 - y0) / usableH));
+  const cx = !mob && popup.classList.contains("show") ? (popup.offsetWidth + 16 + W) / 2 : W / 2; // справа от карточки
+  const t = d3.zoomIdentity.translate(cx, top + usableH / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
   svg.transition().duration(700).call(zoom.transform, t);
 }
 function zoomToDot(id) {
@@ -484,13 +513,16 @@ function probHtml(p) {
 function openPopupFor(id, isPinned) {
   const d = snap.dots.find(x => x.id === id);
   if (!d) return closePopup();
-  popup.innerHTML = proxyCard(d, isPinned);
+  popup.innerHTML = `<div class="sheet-grip"></div>` + proxyCard(d, isPinned || isMobile());
   popup.classList.add("show");
   popup.onmouseenter = () => clearTimeout(hoverTimer);
   popup.onmouseleave = () => { if (!pinned) hoverTimer = setTimeout(closePopup, 250); };
   positionPopup(id);
 }
+const isMobile = () => window.matchMedia("(max-width: 700px)").matches;
+const cxShift = () => !isMobile() && popup.classList.contains("show") ? popup.offsetWidth + 16 : 0;
 function positionPopup(id) {
+  if (isMobile()) return; // на телефоне карточка — шторка снизу
   const n = d3.select("#dots").selectAll("g.pin").filter(d => d.id === id).node();
   if (!n || !n.__xy) return;
   const [x, y] = transform.apply(n.__xy);
@@ -502,7 +534,43 @@ function positionPopup(id) {
   top = Math.max(8, Math.min(top, H - ph - bottom));
   popup.style.left = left + "px"; popup.style.top = top + "px";
 }
-function closePopup() { popup.classList.remove("show"); if (pinned) { pinned = null; renderDots(); } }
+function closePopup() { popup.classList.remove("show"); regionOpen = null; if (pinned) { pinned = null; renderDots(); } }
+
+// ---------- выбор страны ----------
+let regionOpen = null;
+function renderRegionSel() {
+  const sel = document.getElementById("regionSel");
+  const cur = sel.value;
+  const mark = { ok: "🟢", warn: "🟡", bad: "🔴", proxy: "⚪", nodata: "⚪" };
+  const opts = snap.countries.slice().sort((a, b) => regionName(a.code).localeCompare(regionName(b.code), LANG))
+    .map(c => `<option value="${c.code}">${mark[c.state] || "⚪"} ${esc(regionName(c.code))}</option>`).join("");
+  sel.innerHTML = `<option value="">🌍 ${esc(L.region_all)}</option>` + opts;
+  sel.value = cur;
+  if (regionOpen) openRegion(regionOpen, false);
+}
+function openRegion(code, zoomIt = true) {
+  const c = snap.countries.find(x => x.code === code);
+  if (!c) return;
+  const dots = snap.dots.filter(d => d.country === code);
+  pinned = null; regionOpen = code;
+  const head = `<div class="sheet-grip"></div><div class="pop-head"><span class="sdot ${c.state}"></span><b>${esc(regionName(code))}</b>
+    <span style="color:var(--muted)">${esc(fmt(L.region_dots, { n: dots.length }))}</span><button class="x" onclick="closeRegion()">✕</button></div>`;
+  popup.innerHTML = head + dots.map(d => `<div class="cgroup">${proxyCard(d, false)}</div>`).join("");
+  popup.classList.add("show");
+  if (!isMobile()) { popup.style.left = "16px"; popup.style.top = "64px"; }
+  renderDots();
+  if (zoomIt) {
+    const f = d3.select("#land").selectAll("path").data().find(f => f.id === c.numeric);
+    if (f) zoomToCountry(f);
+  }
+}
+function closeRegion() {
+  document.getElementById("regionSel").value = "";
+  closePopup();
+  svg.transition().duration(600).call(zoom.transform, d3.zoomIdentity);
+}
+window.closeRegion = closeRegion;
+document.getElementById("regionSel").onchange = ev => ev.target.value ? openRegion(ev.target.value) : closeRegion();
 window.closePopup = closePopup;
 
 // ---------- шапка ----------
@@ -530,7 +598,7 @@ function renderStatusLine() {
   }
   if (snap.updated_ts) parts.push(esc(fmt(L.last_check, { time: tm(snap.updated_ts) })) + ` <span style="opacity:.7">(${esc(relTime(snap.updated_ts))})</span>`);
   if (live) {
-    if (snap.paused) parts.push(`<b style="color:#b45309">⏸ ${esc(L.status_paused)}</b>`);
+    if (snap.paused && ROLE === "admin") parts.push(`<b style="color:#b45309">⏸ ${esc(L.status_paused)}</b>`);
     else if (snap.next_ts) {
       const mins = Math.ceil((new Date(snap.next_ts) - Date.now()) / 60000);
       parts.push(esc(mins >= 1 ? fmt(L.next_check, { mins }) : L.next_check_soon));
@@ -753,6 +821,7 @@ document.getElementById("backLive").onclick = () => { stop(); initLive(); };
 // ---------- меню «Ещё» и режим истории ----------
 function setAdv(on) {
   document.body.classList.toggle("adv", on);
+  if (typeof fitStage === "function") { fitStage(); if (world && snap) { setupMap(); if (frames.length) show(idx); } }
   const st = document.getElementById("advState"); if (st) st.textContent = on ? L.on : L.off;
   try { localStorage.setItem("sc-adv", on ? "1" : ""); } catch (_) {}
   if (!frames.length) return;
@@ -770,8 +839,21 @@ if (ROLE === "admin") {
 document.getElementById("zin").onclick = () => svg.transition().call(zoom.scaleBy, 1.6);
 document.getElementById("zout").onclick = () => svg.transition().call(zoom.scaleBy, 1 / 1.6);
 document.getElementById("zreset").onclick = () => svg.transition().duration(600).call(zoom.transform, d3.zoomIdentity);
-let resizeT;
-window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { setupMap(); show(idx); }, 200); });
+let resizeT, lastW = window.innerWidth;
+function fitStage() {
+  // Карта занимает весь экран под шапкой (на телефоне шапка выше, поэтому меряем её).
+  if (document.body.classList.contains("adv")) { stage.style.height = ""; return; }
+  const top = stage.getBoundingClientRect().top + window.scrollY;
+  stage.style.height = Math.max(360, window.innerHeight - top) + "px";
+}
+fitStage();
+window.addEventListener("resize", () => {
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => {
+    if (window.innerWidth === lastW && isMobile()) return;
+    lastW = window.innerWidth; fitStage(); setupMap(); show(idx);
+  }, 200);
+});
 
 (async () => {
   world = await (await fetch("/static/vendor/countries-50m.json")).json();
