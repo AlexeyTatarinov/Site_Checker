@@ -10,10 +10,33 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+from pathlib import Path
 
 from .config import load_config
 from .report import print_table
 from .storage import Storage
+
+
+def lan_ips() -> list[str]:
+    """Адреса этого компьютера в домашней/офисной сети (192.168.x.x и т.п.). Пакеты никуда не отправляются."""
+    import socket
+
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ips.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -90,10 +113,22 @@ def main(argv: list[str] | None = None) -> int:
 
         from .web import create_app
 
-        if args.host not in ("127.0.0.1", "localhost") and not os.environ.get("DASHBOARD_PASSWORD"):
-            logging.warning("Дашборд открыт наружу без пароля! Задайте DASHBOARD_PASSWORD в .env")
+        from . import auth
+        from .config import load_dotenv
+
+        load_dotenv(Path(args.config).parent / ".env")
+        public = args.host not in ("127.0.0.1", "localhost")
+        if public and not auth.login_required():
+            print("\n  Открыть программу для телефона можно только с паролем администратора.\n"
+                  "  Задайте его: Настройки -> «Доступ», затем снова запустите start-phone.bat.\n")
+            return 2
         app = create_app(args.config, args.data, enable_scheduler=not args.no_schedule)
-        print(f"Дашборд: http://{args.host}:{args.port}")
+        os.environ["SITE_CHECKER_PUBLIC_PORT"] = str(args.port) if public else ""
+        print(f"Дашборд на этом компьютере: http://127.0.0.1:{args.port}")
+        if public:
+            for ip in lan_ips():
+                print(f"  С телефона в той же Wi-Fi сети: http://{ip}:{args.port}")
+            print("  Если Windows спросит про брандмауэр: отметьте «Частные сети» и нажмите «Разрешить доступ».")
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
         return 0
     return 1

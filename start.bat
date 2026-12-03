@@ -34,7 +34,11 @@ echo  Прокси и сайты заполняются на странице «
 echo  Чтобы остановить программу, закройте это окно.
 echo.
 start "" cmd /c "timeout /t 5 >nul & start %PAGE%"
-".venv\Scripts\site-checker.exe" serve
+if defined SITE_CHECKER_HOST (
+  ".venv\Scripts\site-checker.exe" serve --host %SITE_CHECKER_HOST%
+) else (
+  ".venv\Scripts\site-checker.exe" serve
+)
 pause
 exit /b 0
 

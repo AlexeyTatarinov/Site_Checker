@@ -269,6 +269,8 @@ T: dict[str, dict[str, str]] = {
     "region_all": {"en": "All countries", "ru": "Все страны", "uk": "Усі країни"},
     "region_pick": {"en": "Choose a country", "ru": "Выбрать страну", "uk": "Обрати країну"},
     "region_dots": {"en": "proxies: {n}", "ru": "прокси: {n}", "uk": "проксі: {n}"},
+    "set_phone_urls": {"en": "From a phone on the same Wi-Fi open:", "ru": "С телефона в той же Wi-Fi сети откройте:", "uk": "З телефона в тій самій Wi-Fi мережі відкрийте:"},
+    "set_phone_off": {"en": "Only this computer can open the dashboard now. To open it from a phone on the same Wi-Fi, start the program with start-phone.bat.", "ru": "Сейчас дашборд открывается только на этом компьютере. Чтобы открыть его с телефона в той же Wi-Fi сети, запускайте программу через start-phone.bat.", "uk": "Зараз дашборд відкривається лише на цьому комп’ютері. Щоб відкрити його з телефона в тій самій Wi-Fi мережі, запускайте програму через start-phone.bat."},
     "pause_btn": {"en": "Pause", "ru": "Пауза", "uk": "Пауза"},
     "resume_btn": {"en": "Resume", "ru": "Продолжить", "uk": "Продовжити"},
     "status_paused": {"en": "auto-checks paused", "ru": "автопроверки на паузе", "uk": "автоперевірки на паузі"},

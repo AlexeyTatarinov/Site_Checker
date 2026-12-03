@@ -45,6 +45,12 @@ STATUS_RU = {
 }
 
 
+def _lan_ips() -> list[str]:
+    from .cli import lan_ips
+
+    return lan_ips()
+
+
 def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: bool = True) -> FastAPI:
     storage = Storage(data_dir)
     storage.mark_interrupted_runs()
@@ -176,6 +182,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             "checks": checks_form(raw),
             "pairs": sum(len(s.get("proxies") or []) * (len((s.get("mirrors") or {}).get("main") or []) + len((s.get("mirrors") or {}).get("backup") or [])) * max(1, len(s.get("pages") or [1])) for s in raw.get("sites") or []),
             "traffic": storage.traffic((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")),
+            "phone_urls": [f"http://{ip}:{os.environ['SITE_CHECKER_PUBLIC_PORT']}" for ip in _lan_ips()] if os.environ.get("SITE_CHECKER_PUBLIC_PORT") else [],
             "access": {"admin_user": auth.admin_user(), "viewer_user": auth.viewer_user(),
                        "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password())},
         })

@@ -114,6 +114,8 @@ details.adv summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 
   <h2>{{ _("set_access") }}</h2>
   {% if not access.admin_set %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_access_open") }}</div>{% endif %}
   <p class="hint" style="margin:0 0 10px">{{ _("set_access_hint") }}</p>
+  {% if phone_urls %}<div class="msg ok" style="margin-bottom:10px">{{ _("set_phone_urls") }} {% for u in phone_urls %}<b>{{ u }}</b>{% if not loop.last %}, {% endif %}{% endfor %}</div>
+  {% else %}<p class="hint" style="margin:0 0 10px">{{ _("set_phone_off") }}</p>{% endif %}
   <div class="grid">
     <label class="f">{{ _("set_admin") }} · {{ _("set_login") }}<input id="adminUser" value="{{ access.admin_user }}" autocomplete="off"></label>
     <label class="f">{{ _("set_new_pw") }}<input id="adminPw" type="password" autocomplete="new-password" placeholder="{{ _('set_pw_is_set') if access.admin_set else _('set_pw_not_set') }}"></label>
