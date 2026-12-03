@@ -231,11 +231,42 @@ class MapSettings(BaseModel):
     highlight: list[str] = Field(default_factory=list)
 
 
+class TelegramAlerts(BaseModel):
+    """Канал или группа в Telegram. Токен бота хранится только в .env (TELEGRAM_BOT_TOKEN), не здесь."""
+    enabled: bool = False
+    chat_id: str = ""               # -100… у закрытого канала или @имя у открытого
+    proxy: str = ""                 # если api.telegram.org с сервера не открывается: http://host:port
+
+
+class PushAlerts(BaseModel):
+    """Пуш-уведомления в установленное приложение (PWA). Работают только по https (или на localhost)."""
+    enabled: bool = False
+    # Контакт для пуш-сервисов (VAPID): https://ваш-домен или mailto:почта. Пусто = адрес дашборда.
+    subject: str = ""
+    # Администратору: ещё и предупреждения «через прокси давно нет данных» (зрителям никогда).
+    admin_proxy_warnings: bool = False
+
+
+class Alerts(BaseModel):
+    """Оповещения о падении и восстановлении зеркал. По умолчанию всё выключено."""
+    enabled: bool = False
+    # Сколько подтверждённых проверок подряд должны показать проблему, прежде чем сообщить.
+    confirm_checks: int = Field(2, ge=1, le=5)
+    partial: bool = False           # сообщать и о «частично доступен» / капче
+    backup_mirrors: bool = True     # следить и за запасными зеркалами
+    recovery: bool = True           # сообщать, когда зеркало снова открывается
+    lang: str = "ru"                # язык сообщений: ru | en | uk
+    link: str = ""                  # ссылка на дашборд в конце сообщения (по желанию)
+    telegram: TelegramAlerts = Field(default_factory=TelegramAlerts)
+    push: PushAlerts = Field(default_factory=PushAlerts)
+
+
 class Config(BaseModel):
     defaults: Defaults = Field(default_factory=Defaults)
     schedule: Schedule = Field(default_factory=Schedule)
     map: MapSettings = Field(default_factory=MapSettings)
     cost: CostSettings = Field(default_factory=CostSettings)
+    alerts: Alerts = Field(default_factory=Alerts)
     # Демо-режим: данные сгенерированы, реальные проверки отключены.
     demo: bool = False
     proxies: list[Proxy]

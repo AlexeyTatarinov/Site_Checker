@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BraveRave</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b0e14">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="BraveRave">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script src="/static/vendor/d3.min.js"></script>
@@ -37,6 +42,12 @@ button[disabled] { opacity: .5; cursor: default; }
 .chip-alarm.none { background: #0f2418; border-color: #1d4a30; color: #9ae6b4; }
 .dropdown { position: absolute; right: 0; top: 44px; width: 380px; max-height: 60vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 50px #0009; display: none; z-index: 20; }
 .dropdown.open { display: block; }
+#pushBtn { padding: 6px 9px; }
+#pushBtn.on { border-color: var(--ok, #4ade80); }
+#pushBtn svg { width: 16px; height: 16px; display: block; }
+.push-panel { width: 320px; padding: 12px 14px; font-size: 13px; line-height: 1.45; }
+.push-panel .push-note { margin-top: 8px; color: var(--muted, #9ca3af); }
+.push-panel .push-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .dd-item { padding: 10px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .dd-item:hover { background: var(--panel-2); }
 .dd-item:last-child { border-bottom: 0; }
@@ -204,6 +215,8 @@ body.viewer .stage { height: calc(100vh - 60px); height: calc(100dvh - 60px); }
     {% if role == "admin" and not demo %}<button id="pauseBtn" title="{{ _("ck_pause_label") }}"></button>{% endif %}
     {% if role == "admin" and not demo %}<form method="post" action="/run-quick" style="margin:0"><button id="quickBtn" title="{{ _("quick_btn_hint") }}">{{ _("quick_btn") }}</button></form>{% endif %}
     {% if role == "admin" and not demo %}<form method="post" action="/run" style="margin:0"><button class="primary" id="runBtn" title="{{ _("check_now_hint") }}" {% if running %}disabled{% endif %}>{% if running %}{{ _("checking") }}{% else %}{{ _("check_now") }}{% endif %}</button></form>{% endif %}
+    {% if push_on %}<button id="pushBtn" title="{{ _('push_btn_title') }}" aria-label="{{ _('push_btn_title') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
+    <div class="dropdown push-panel" id="pushPanel"></div>{% endif %}
     {% include "partials/langs.html" %}
     {% if role == "admin" %}
     <button id="moreBtn" title="{{ _('more') }}">{{ _("more") }} ▾</button>
@@ -883,5 +896,6 @@ window.addEventListener("resize", () => {
   }, 4000);
 })();
 </script>
+{% if push_on %}<script>window.PUSH_L = L;</script><script src="/static/push.js"></script>{% endif %}
 </body>
 </html>

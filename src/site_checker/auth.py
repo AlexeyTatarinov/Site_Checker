@@ -103,13 +103,16 @@ def check_login(user: str, password: str) -> str | None:
 
 
 # Куда зрителю можно. Всё остальное только администратору.
-VIEWER_PATHS = ("/", "/api/map", "/api/status", "/healthz", "/login", "/logout", "/lang")
+VIEWER_PATHS = ("/", "/api/map", "/api/status", "/healthz", "/login", "/logout", "/lang", "/api/push/key",
+                "/manifest.webmanifest", "/sw.js")
+# Зритель может включить или выключить пуш-уведомления на своём телефоне (и больше ничего не меняет).
+VIEWER_POST = ("/login", "/logout", "/api/push/subscribe", "/api/push/unsubscribe")
 VIEWER_PREFIXES = ("/static/", "/shot/", "/lang/")
 
 
 def viewer_allowed(path: str, method: str) -> bool:
     if method not in ("GET", "HEAD"):
-        return path in ("/login", "/logout")
+        return path in VIEWER_POST
     return path in VIEWER_PATHS or path.startswith(VIEWER_PREFIXES)
 
 

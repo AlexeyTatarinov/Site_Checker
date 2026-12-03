@@ -44,9 +44,17 @@ def proxy_alerts(cfg: Config, storage: Storage) -> list[dict]:
     return out
 
 
-def send_admin(text: str) -> None:
-    """Единая точка отправки администратору. Сейчас только журнал; позже ещё личный Telegram."""
+def send_admin(text: str, cfg: Config | None = None, storage: Storage | None = None) -> None:
+    """Единая точка отправки администратору: журнал и, если включено в «Оповещениях», пуш только админам.
+    В общий Telegram-канал (руководству) эти предупреждения не идут никогда."""
     log.warning("ПРЕДУПРЕЖДЕНИЕ АДМИНУ: %s", text)
+    if cfg is not None and storage is not None:
+        try:
+            from .alerts import admin_warning
+
+            admin_warning(cfg, storage, text)
+        except Exception:  # noqa: BLE001
+            log.exception("пуш администратору не ушёл")
 
 
 def check_and_notify(cfg: Config, storage: Storage) -> list[dict]:
@@ -58,9 +66,9 @@ def check_and_notify(cfg: Config, storage: Storage) -> list[dict]:
         if key not in _sent:
             _sent.add(key)
             send_admin(f"через прокси {a['label']} нет данных уже {a['minutes']} мин. Причина: {a['reason']}. "
-                       f"Проверьте: {'; '.join(TIPS)}.")
+                       f"Проверьте: {'; '.join(TIPS)}.", cfg, storage)
     for key in list(_sent):
         if key not in active:
             _sent.discard(key)
-            send_admin(f"прокси {key.split('|')[0]} снова работает")
+            send_admin(f"прокси {key.split('|')[0]} снова работает", cfg, storage)
     return alerts
