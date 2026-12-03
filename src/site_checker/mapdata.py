@@ -153,7 +153,7 @@ def build_map(cfg: Config, storage: Storage, fmt_time, at: str | None = None) ->
             "mirrors": len(s.mirror_list()),
         })
 
-    codes = [c.upper() for c in cfg.map.highlight] or sorted({d["country"] for d in dots if d["country"]})
+    codes = list(dict.fromkeys([c.upper() for c in cfg.map.highlight] + sorted({d["country"] for d in dots if d["country"]})))
     countries = []
     for code in codes:
         numeric, name, lat, lon = country_info(code)

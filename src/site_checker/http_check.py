@@ -27,7 +27,28 @@ def _client(proxy: Proxy, timeout_s: float) -> httpx.Client:
     )
 
 
+# Запасной сервис, если первый не ответил (у резидентных прокси отдельный запрос иногда срывается).
+GEO_FALLBACK_URL = "http://ip-api.com/json/?fields=status,countryCode,city,query"
+
+
+def _norm(s: str | None) -> str:
+    import unicodedata
+
+    s = unicodedata.normalize("NFKD", s or "")
+    return "".join(ch for ch in s if not unicodedata.combining(ch)).lower().replace(".", " ").strip()
+
+
 def check_geo(proxy: Proxy, timeout_s: float, geo_url: str = GEO_URL) -> GeoResult:
+    """Где на самом деле выходит прокси. До 3 попыток, вторая и третья — через запасной сервис."""
+    res = GeoResult(error="не проверялось")
+    for url in (geo_url, GEO_FALLBACK_URL, geo_url):
+        res = _check_geo_once(proxy, timeout_s, url)
+        if res.ok or "407" in (res.error or ""):
+            break
+    return res
+
+
+def _check_geo_once(proxy: Proxy, timeout_s: float, geo_url: str) -> GeoResult:
     try:
         with _client(proxy, timeout_s) as c:
             r = c.get(geo_url)
@@ -53,8 +74,9 @@ def check_geo(proxy: Proxy, timeout_s: float, geo_url: str = GEO_URL) -> GeoResu
     if proxy.country:
         country_ok = (res.country or "").upper() == proxy.country.upper()
         # Город сверяем мягко: геобазы часто расходятся (Mumbai/Bombay, Delhi/New Delhi).
-        city_ok = not proxy.city or proxy.city.lower() in (res.city or "").lower() or (res.city or "").lower() in proxy.city.lower()
-        res.matches_expected = country_ok and city_ok
+        want, got = _norm(proxy.city), _norm(res.city)
+        res.city_ok = not want or (bool(got) and (want in got or got in want))
+        res.matches_expected = country_ok
     return res
 
 
@@ -95,7 +117,7 @@ def fetch_html(url: str, proxy: Proxy, timeout_s: float, max_bytes: int = 512_00
                     status_code=r.status_code,
                     response_time_ms=int((time.monotonic() - t0) * 1000),
                     final_url=str(r.url),
-                    bytes_down=max(r.num_bytes_downloaded, len(buf)),  # wire bytes, or at least the page size
+                    bytes_down=r.num_bytes_downloaded or len(buf),  # байты «по проводу» (сжатые), иначе размер страницы
                 ),
                 html,
             )

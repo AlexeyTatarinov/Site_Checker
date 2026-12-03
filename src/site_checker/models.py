@@ -31,7 +31,8 @@ class GeoResult:
     exit_ip: str | None = None
     country: str | None = None
     city: str | None = None
-    matches_expected: bool | None = None
+    matches_expected: bool | None = None  # страна совпала
+    city_ok: bool | None = None  # город совпал (у ротируемых прокси часто нет, это не ошибка)
     error: str | None = None
 
 

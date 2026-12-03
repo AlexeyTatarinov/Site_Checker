@@ -35,9 +35,24 @@ def html_to_browser_result(html: str, status_code: int | None, final_url: str | 
     return br
 
 
-def quick_check(job: Job, cfg: Config, geo: GeoResult) -> CheckResult:
-    http, html = fetch_html(job.url, job.proxy, cfg.defaults.timeout_s, cfg.defaults.quick_max_kb * 1024)
+def _proxy_hiccup(http) -> bool:
+    """Ответ похож на сбой самого прокси, а не сайта: 502/503/504 почти без тела или обрыв соединения."""
     if http.status_code is None:
+        return True
+    return http.status_code in (502, 503, 504) and (http.bytes_down or 0) < 500
+
+
+def quick_check(job: Job, cfg: Config, geo: GeoResult) -> CheckResult:
+    max_bytes = cfg.defaults.quick_max_kb * 1024
+    http, html = fetch_html(job.url, job.proxy, cfg.defaults.timeout_s, max_bytes)
+    # Ротируемый прокси на каждый запрос берёт новый IP: при сбое пробуем ещё (это копейки трафика).
+    tries = 0
+    while _proxy_hiccup(http) and not job.proxy.is_direct and tries < 2:
+        tries += 1
+        http, html = fetch_html(job.url, job.proxy, cfg.defaults.timeout_s, max_bytes)
+    if http.status_code in (502, 503, 504) and (http.bytes_down or 0) < 500 and not job.proxy.is_direct:
+        br = BrowserResult(loaded=False, error=f"proxy/connect: прокси вернул HTTP {http.status_code} без страницы (3 попытки)")
+    elif http.status_code is None:
         br = BrowserResult(loaded=False, error=http.error)
     else:
         br = html_to_browser_result(html, http.status_code, http.final_url, cfg, job)
