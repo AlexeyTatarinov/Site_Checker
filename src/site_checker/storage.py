@@ -51,6 +51,9 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+HOLD_HOURS = 3  # сколько часов держим последний подтверждённый результат, пока прокси сбоит
+
+
 class Storage:
     def __init__(self, data_dir: str | Path):
         self.data_dir = Path(data_dir)
@@ -118,7 +121,8 @@ class Storage:
         with self._conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (n,))]
 
-    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick"), at: str | None = None) -> list[dict]:
+    def latest_results(self, kinds: tuple[str, ...] = ("full", "alarm", "quick"), at: str | None = None,
+                       conclusive: bool = False) -> list[dict]:
         """Последний результат заданных видов для каждой комбинации сайт × зеркало × страница × прокси.
 
         at: ISO-время в UTC; тогда берётся состояние на этот момент (для машины времени).
@@ -128,6 +132,8 @@ class Storage:
         if at:
             cond = " AND ts <= ?"
             args.append(at)
+        if conclusive:
+            cond += " AND status != 'Inconclusive'"
         with self._conn() as c:
             rows = c.execute(
                 f"""SELECT r.* FROM results r
@@ -142,6 +148,30 @@ class Storage:
         with self._conn() as c:
             return [dict(r) for r in c.execute(
                 "SELECT ts, status, reasons FROM results WHERE ts >= ? AND status != 'Accessible' ORDER BY ts", (since,))]
+
+    def traffic(self, since: str) -> dict:
+        """Трафик лёгких проверок через прокси с момента since: число проверок и байты (оценка снизу)."""
+        with self._conn() as c:
+            row = c.execute(
+                """SELECT COUNT(*) AS n, SUM(COALESCE(json_extract(details, '$.http.bytes_down'), 0)) AS b,
+                          COUNT(json_extract(details, '$.http.bytes_down')) AS m
+                   FROM results WHERE kind = 'quick' AND ts >= ?""", (since,)).fetchone()
+            full = c.execute("SELECT COUNT(*) AS n FROM results WHERE kind != 'quick' AND ts >= ?", (since,)).fetchone()
+            return {"quick": row["n"] or 0, "quick_bytes": int(row["b"] or 0), "measured": row["m"] or 0,
+                    "browser": full["n"] or 0}
+
+    def proxy_health(self) -> dict[str, dict]:
+        """По каждому прокси: время последнего результата, последнего подтверждённого и первого вообще."""
+        with self._conn() as c:
+            rows = c.execute(
+                """SELECT proxy_id, MAX(ts) AS last, MIN(ts) AS first,
+                          MAX(CASE WHEN status != 'Inconclusive' THEN ts END) AS good
+                   FROM results GROUP BY proxy_id""").fetchall()
+            out = {r["proxy_id"]: dict(r) for r in rows}
+            for pid, d in out.items():
+                row = c.execute("SELECT reasons FROM results WHERE proxy_id=? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+                d["reason"] = row["reasons"] if row else ""
+            return out
 
     def time_range(self) -> tuple[str | None, str | None]:
         with self._conn() as c:
@@ -189,6 +219,17 @@ class Storage:
             f = full.get(k)
             if f is None or (q["id"] > f["id"] and q["status"] != "Accessible"):
                 out[k] = q
+        # Если последняя проверка не удалась из-за прокси, показываем последний подтверждённый результат
+        # (не старше HOLD_HOURS), а сбой прокси прикладываем пометкой для администратора.
+        stale = [k for k, r in out.items() if r["status"] == "Inconclusive"]
+        if stale:
+            good = {key(r): r for r in self.latest_results(("full", "alarm", "quick"), at, conclusive=True)}
+            from datetime import datetime, timedelta
+
+            for k in stale:
+                g = good.get(k)
+                if g and datetime.fromisoformat(out[k]["ts"]) - datetime.fromisoformat(g["ts"]) <= timedelta(hours=HOLD_HOURS):
+                    out[k] = {**g, "_proxy_note": out[k]["reasons"], "_proxy_ts": out[k]["ts"]}
         return out
 
     def last_browser_check_ts(self, site_id: str, mirror: str, page: str, proxy_id: str) -> str | None:

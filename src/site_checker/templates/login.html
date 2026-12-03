@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ _("login_title") }} · BraveRave{% endblock %}
+{% block body %}
+<div style="max-width:360px;margin:12vh auto 0">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
+    <h1 style="font-size:24px;font-weight:700;letter-spacing:-.01em">BraveRave</h1>
+    {% include "partials/langs.html" %}
+  </div>
+  <form method="post" action="/login" class="card" style="display:flex;flex-direction:column;gap:12px">
+    {% if err %}<div class="badge bad" style="border-radius:8px;padding:8px 10px">{{ _("login_blocked") if err == 2 else _("login_wrong") }}</div>{% endif %}
+    <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)">{{ _("login_user") }}
+      <input name="username" autocomplete="username" required autofocus style="font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px"></label>
+    <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)">{{ _("login_password") }}
+      <input name="password" type="password" autocomplete="current-password" required style="font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px"></label>
+    <button>{{ _("login_button") }}</button>
+  </form>
+</div>
+{% endblock %}

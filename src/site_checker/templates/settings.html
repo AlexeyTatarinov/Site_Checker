@@ -1,0 +1,388 @@
+{% extends "base.html" %}
+{% block title %}{{ _("settings") }} · BraveRave{% endblock %}
+{% block head %}
+<style>
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+label.f input, label.f select, label.f textarea {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 9px; width: 100%;
+}
+textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, Consolas, monospace !important; }
+.item { position: relative; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+.item .del { position: absolute; top: 8px; right: 8px; background: transparent; color: var(--bad); padding: 2px 8px; }
+.item .copy { position: absolute; top: 8px; right: 44px; background: transparent; color: var(--accent); padding: 2px 8px; font-size: 12px; }
+.item h3 { margin: 0 0 10px; font-size: 14px; }
+.item.proxy { padding-top: 26px; }
+.prow { display: grid; gap: 10px; grid-template-columns: minmax(150px, 200px) minmax(120px, 170px) minmax(120px, 170px) 1fr; }
+@media (max-width: 800px) { .prow { grid-template-columns: 1fr 1fr; } .prow .pline { grid-column: 1 / -1; } }
+details.adv { margin-top: 8px; }
+details.adv summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 12px; }
+.btn2 { background: transparent; color: var(--accent); border: 1px dashed var(--accent); }
+.hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+.msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-line; }
+.chk { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.chk label { display: flex; gap: 6px; align-items: center; color: var(--text); }
+.row { display: flex; gap: 8px; align-items: center; color: var(--text); }
+.ckgrid { display: flex; flex-direction: column; margin-top: 10px; }
+.ckrow { display: grid; grid-template-columns: minmax(220px, 1.2fr) 2fr minmax(150px, .8fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.ckname { font-weight: 500; }
+.ckctl { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ckctl select, .ckctl input, #checksCard input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; }
+.ckcost { font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .ckrow { grid-template-columns: 1fr; } .ckcost { text-align: left; } }
+.bar2 { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; display: flex; gap: 10px; align-items: center; }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <h1><a href="/" style="color:inherit">{{ _("back_to_map") }}</a> · {{ _("settings") }}</h1>
+  <div style="display:flex;gap:10px;align-items:center">{% include "partials/langs.html" %}{% if login_on %}<a href="/logout">{{ _("logout") }}</a>{% endif %}</div>
+</header>
+
+{% if saved %}<div class="msg ok">{{ _("set_saved") | safe }}</div>{% endif %}
+{% if problem and not saved %}<div class="msg partial">{{ _("set_not_ready") }} {{ problem }}</div>{% endif %}
+<div class="msg bad" id="errors" style="display:none"></div>
+
+<div class="card" id="checksCard">
+  <h2>{{ _("ck_title") }}</h2>
+  <label class="row" style="font-weight:600"><input type="checkbox" id="ckPaused" {% if checks.paused %}checked{% endif %}> {{ _("ck_pause_label") }}</label>
+  <div class="msg partial" id="pausedNote" style="margin:8px 0 0;{% if not checks.paused %}display:none{% endif %}">{{ _("ck_paused") }}</div>
+
+  <div class="ckgrid">
+    <div class="ckrow">
+      <div class="ckname">{{ _("ck_quick") }}</div>
+      <div class="ckctl">{{ _("ck_every") }}
+        <select id="ckQuick">{% for m in [0, 5, 10, 15, 20, 30, 60, 120] %}<option value="{{ m }}" {% if checks.quick_interval_min == m %}selected{% endif %}>{{ m if m else _("ck_off") }}</option>{% endfor %}
+          {% if checks.quick_interval_min not in [0, 5, 10, 15, 20, 30, 60, 120] %}<option value="{{ checks.quick_interval_min }}" selected>{{ checks.quick_interval_min }}</option>{% endif %}</select> {{ _("ck_min") }}
+        · {{ _("ck_quick_kb") }} <select id="ckKb">{% for k in [50, 100, 200, 500] %}<option value="{{ k }}" {% if checks.quick_max_kb == k %}selected{% endif %}>{{ k }}</option>{% endfor %}{% if checks.quick_max_kb not in [50, 100, 200, 500] %}<option value="{{ checks.quick_max_kb }}" selected>{{ checks.quick_max_kb }}</option>{% endif %}</select> {{ _("ck_kb") }}
+        · {{ _("ck_retries") }} <select id="ckRetries">{% for k in [0, 1, 2] %}<option value="{{ k }}" {% if checks.retries == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></div>
+      <div class="ckcost" id="costQuick"></div>
+    </div>
+    <div class="ckrow">
+      <div class="ckname"><label class="row"><input type="checkbox" id="ckAlarm" {% if checks.alarm_enabled %}checked{% endif %}> {{ _("ck_alarm") }}</label></div>
+      <div class="ckctl">{{ _("ck_cooldown") }} <select id="ckCooldown">{% for m in [15, 30, 60, 120, 240] %}<option value="{{ m }}" {% if checks.alarm_cooldown_min == m %}selected{% endif %}>{{ m }}</option>{% endfor %}{% if checks.alarm_cooldown_min not in [15, 30, 60, 120, 240] %}<option value="{{ checks.alarm_cooldown_min }}" selected>{{ checks.alarm_cooldown_min }}</option>{% endif %}</select> {{ _("ck_min") }}</div>
+      <div class="ckcost" id="costAlarm"></div>
+    </div>
+    <div class="ckrow">
+      <div class="ckname">{{ _("ck_proxy_alert") }}</div>
+      <div class="ckctl"><select id="ckProxyAlert">{% for m in [15, 30, 60, 120, 0] %}<option value="{{ m }}" {% if checks.proxy_alert_min == m %}selected{% endif %}>{{ m if m else _("ck_off") }}</option>{% endfor %}{% if checks.proxy_alert_min not in [15, 30, 60, 120, 0] %}<option value="{{ checks.proxy_alert_min }}" selected>{{ checks.proxy_alert_min }}</option>{% endif %}</select> {{ _("ck_min") }} · <span class="hint">{{ _("ck_proxy_alert_hint") }}</span></div>
+      <div class="ckcost">—</div>
+    </div>
+    <div class="ckrow">
+      <div class="ckname">{{ _("ck_full") }}</div>
+      <div class="ckctl"><select id="ckFull">
+          <option value="0" {% if checks.full_every_h == "0" %}selected{% endif %}>{{ _("ck_full_off") }}</option>
+          {% for h in [1, 2, 3, 4, 6, 8, 12, 24] %}<option value="{{ h }}" {% if checks.full_every_h == h|string %}selected{% endif %}>{{ _("ck_every") }} {{ h }} {{ _("ck_hours") }}</option>{% endfor %}
+          <option value="custom" {% if checks.full_every_h == "custom" %}selected{% endif %}>{{ _("ck_full_custom") }}</option>
+        </select>
+        <input id="ckTimes" value="{{ checks.full_times }}" placeholder="10:00, 18:00" style="width:160px;{% if checks.full_every_h != 'custom' %}display:none{% endif %}"></div>
+      <div class="ckcost" id="costFull"></div>
+    </div>
+    <div class="ckrow">
+      <div class="ckname"><label class="row"><input type="checkbox" id="ckLimit" {% if checks.limit_hours %}checked{% endif %}> {{ _("ck_hours_label") }}</label></div>
+      <div class="ckctl"><input type="time" id="ckFrom" value="{{ checks.active_from }}"> — <input type="time" id="ckTo" value="{{ checks.active_to }}">
+        <span class="hint">{{ _("ck_hours_hint") }} <span id="tzName"></span></span></div>
+      <div class="ckcost"></div>
+    </div>
+  </div>
+
+  <h3 style="margin:16px 0 6px;font-size:14px">{{ _("ck_cost") }}</h3>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 260px))">
+    <label class="f">{{ _("ck_price") }}<input id="ckPrice" type="number" step="0.01" min="0" value="{{ checks.price_per_gb }}"></label>
+    <label class="f">{{ _("ck_mult") }}<input id="ckMult" type="number" step="0.5" min="1" value="{{ checks.multiplier }}"></label>
+    <label class="f">{{ _("ck_left") }}<input id="ckLeft" type="number" min="0" placeholder="79"></label>
+  </div>
+  <div id="costTotal" style="margin-top:10px;font-weight:600"></div>
+  <p class="hint" id="costBasis"></p>
+</div>
+
+<div class="card">
+  <h2>{{ _("set_proxies") }}</h2>
+  <p class="hint" style="margin:0 0 10px">{{ _("set_lines_hint") }}</p>
+  <div id="proxies"></div>
+  <button type="button" class="btn2" id="addProxy">{{ _("set_add_proxy") }}</button>
+</div>
+
+<div class="card">
+  <h2>{{ _("set_sites") }}</h2>
+  <div id="sites"></div>
+  <button type="button" class="btn2" id="addSite">{{ _("set_add_site") }}</button>
+</div>
+
+<div class="card">
+  <h2>{{ _("set_access") }}</h2>
+  {% if not access.admin_set %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_access_open") }}</div>{% endif %}
+  <p class="hint" style="margin:0 0 10px">{{ _("set_access_hint") }}</p>
+  {% if access.admin_weak %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_pw_weak", who=_("set_admin")) }}</div>{% endif %}
+  {% if access.viewer_weak %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_pw_weak", who=_("set_viewer")) }}</div>{% endif %}
+  {% if share.on and share.url %}<div class="msg ok" style="margin-bottom:10px">{{ _("set_share_url") }}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><input id="shareUrl" readonly value="{{ share.url }}" style="flex:1;min-width:220px;font:inherit" onclick="this.select()">
+    <button type="button" class="btn2" id="shareCopy" data-done="{{ _('set_share_copied') }}">{{ _("set_share_copy") }}</button></div>
+    <div class="hint" style="margin-top:6px">{{ _("set_share_note") }}</div></div>
+  {% elif share.on %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_share_wait") }}</div>
+  {% else %}<p class="hint" style="margin:0 0 10px">{{ _("set_share_off") }}</p>{% endif %}
+  {% if phone_urls %}<div class="msg ok" style="margin-bottom:10px">{{ _("set_phone_urls") }} {% for u in phone_urls %}<b>{{ u }}</b>{% if not loop.last %}, {% endif %}{% endfor %}</div>
+  {% else %}<p class="hint" style="margin:0 0 10px">{{ _("set_phone_off") }}</p>{% endif %}
+  <div class="grid">
+    <label class="f">{{ _("set_admin") }} · {{ _("set_login") }}<input id="adminUser" value="{{ access.admin_user }}" autocomplete="off"></label>
+    <label class="f">{{ _("set_new_pw") }}<input id="adminPw" type="password" autocomplete="new-password" placeholder="{{ _('set_pw_is_set') if access.admin_set else _('set_pw_not_set') }}"></label>
+    <label class="f">{{ _("set_viewer") }} · {{ _("set_login") }}<input id="viewerUser" value="{{ access.viewer_user }}" autocomplete="off"></label>
+    <label class="f">{{ _("set_new_pw") }}<input id="viewerPw" type="password" autocomplete="new-password" placeholder="{{ _('set_pw_is_set') if access.viewer_set else _('set_pw_not_set') }}"></label>
+  </div>
+</div>
+
+<div class="card">
+  <h2>{{ _("set_traffic") }}</h2>
+  {% if traffic.quick and not traffic.measured %}<p style="margin:0">{{ _("set_traffic_none", quick=traffic.quick) }}</p>
+  {% else %}<p style="margin:0">{{ _("set_traffic_line", quick=traffic.quick, kb=(traffic.quick_bytes / 1024) | round | int, avg=((traffic.quick_bytes / 1024 / traffic.measured) | round(1)) if traffic.measured else 0, browser=traffic.browser) }}</p>{% endif %}
+  <p class="hint">{{ _("set_traffic_note") }}</p>
+</div>
+
+<div class="bar2">
+  <button type="button" id="save">{{ _("set_save") }}</button>
+  <span class="muted" id="status"></span>
+</div>
+
+<template id="tplProxy">
+  <div class="item proxy">
+    <button type="button" class="del" title="{{ _('set_delete') }}">✕</button>
+    <button type="button" class="copy" title="{{ _('set_copy_hint') }}">⧉ {{ _("set_copy") }}</button>
+    <input type="hidden" name="id"><input type="hidden" name="copy_from">
+    <div class="prow">
+      <label class="f">{{ _("set_country") }}
+        <select name="country">
+          <option value="">{{ _("set_no_country") }}</option>
+          {% for code, name in countries %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}
+        </select></label>
+      <label class="f">{{ _("set_isp_label") }}<input name="isp"></label>
+      <label class="f">{{ _("set_city_label") }}<input name="city"></label>
+      <label class="f pline">{{ _("set_line") }}<input name="line" autocomplete="off" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:12px"></label>
+    </div>
+    <details class="adv">
+      <summary>{{ _("set_advanced") }}</summary>
+      <div class="grid" style="margin-top:8px">
+        <label class="f">{{ _("set_address") }}<input name="address" placeholder="core-residential.evomi.com:1000" autocomplete="off"></label>
+        <label class="f">{{ _("set_login") }}<input name="username" autocomplete="off"></label>
+        <label class="f">{{ _("set_password") }}<input name="password" type="password" autocomplete="new-password"></label>
+        <label class="f">{{ _("set_isp_code") }}<input name="isp_code" placeholder="jio" autocomplete="off"></label>
+      </div>
+      <p class="hint">{{ _("set_direct_hint") }} {{ _("set_isp_hint") }}</p>
+    </details>
+  </div>
+</template>
+
+<template id="tplSite">
+  <div class="item site">
+    <button type="button" class="del" title="{{ _('set_delete') }}">✕</button>
+    <input type="hidden" name="id">
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr))">
+      <label class="f">{{ _("set_site_name") }}<input name="name" placeholder="9winz"></label>
+      <label class="f">{{ _("set_title") }}<input name="title" placeholder="{{ _('set_title_ph') }}"></label>
+    </div>
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top:10px">
+      <label class="f">{{ _("set_main") }}<textarea name="main" placeholder="https://www.site.com&#10;https://www.site2.com"></textarea></label>
+      <label class="f">{{ _("set_backup") }}<textarea name="backup"></textarea></label>
+    </div>
+    <div style="margin-top:10px">
+      <div class="hint" style="margin-bottom:4px">{{ _("set_via") }}</div>
+      <div class="chk"></div>
+    </div>
+  </div>
+</template>
+
+<script>
+const FORM = {{ form | tojson }};
+const CK = {{ checks | tojson }}, TRAFFIC = {{ traffic | tojson }}, LANG = document.documentElement.lang;
+const LANG_CUR = {{ lang | tojson }};
+const CT = { day: {{ _("ck_day") | tojson }}, month: {{ _("ck_month") | tojson }}, total: {{ _("ck_total") | tojson }},
+  pairs: {{ _("ck_pairs") | tojson }}, basis: {{ _("ck_based_on") | tojson }}, real: {{ _("ck_src_real") | tojson }},
+  guess: {{ _("ck_src_guess") | tojson }}, trial: {{ _("ck_trial") | tojson }}, perAlarm: {{ _("ck_row_alarm") | tojson }},
+  h: {{ _("ck_h") | tojson }}, ifResumed: {{ _("ck_if_resumed") | tojson }}, d: {{ _("ck_d") | tojson }} };
+const fmtS = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
+const T = {pwSaved: {{ _("set_pw_saved") | tojson }}, lineSaved: {{ _("set_line_saved") | tojson }}, addFirst: {{ _("set_add_proxy_first") | tojson }}, saving: {{ _("set_saving") | tojson }}, serverErr: {{ _("set_server_err") | tojson }}};
+const $ = (s, el = document) => el.querySelector(s);
+const proxiesEl = $("#proxies"), sitesEl = $("#sites");
+
+function addProxy(p = {}) {
+  const el = $("#tplProxy").content.firstElementChild.cloneNode(true);
+  $("[name=id]", el).value = p.id || "";
+  $("[name=country]", el).value = p.country === undefined ? "" : (p.country || "");
+  $("[name=city]", el).value = p.city || "";
+  $("[name=isp]", el).value = p.isp || "";
+  $("[name=copy_from]", el).value = p.copy_from || "";
+  $("[name=address]", el).value = p.address || "";
+  $("[name=username]", el).value = p.username || "";
+  $("[name=isp_code]", el).value = p.isp_code || "";
+  $("[name=isp_code]", el).addEventListener("input", e => e.target.dataset.dirty = "1");
+  const pw = $("[name=password]", el);
+  pw.placeholder = p.has_password ? T.pwSaved : "";
+  $("[name=line]", el).placeholder = p.preview ? T.lineSaved + " " + p.preview : "host:port:login:password";
+  $("[name=address]", el).addEventListener("change", e => {
+    const v = e.target.value.trim(), parts = v.split(":");
+    if (!v.includes("://") && parts.length >= 4) {
+      e.target.value = parts[0] + ":" + parts[1];
+      $("[name=username]", el).value = parts[2];
+      pw.value = parts.slice(3).join(":");
+    } else if (v.includes("://")) {
+      try { const u = new URL(v); e.target.value = u.hostname + ":" + u.port;
+        if (u.username) $("[name=username]", el).value = decodeURIComponent(u.username);
+        if (u.password) pw.value = decodeURIComponent(u.password); } catch (_) {}
+    }
+  });
+  el.querySelectorAll("input,select").forEach(i => i.addEventListener("change", refreshChecks));
+  $(".del", el).onclick = () => { el.remove(); refreshChecks(); };
+  $(".copy", el).onclick = () => {
+    const src = $("[name=id]", el).value || $("[name=copy_from]", el).value;
+    addProxy({ country: $("[name=country]", el).value, city: $("[name=city]", el).value, isp: "",
+      address: $("[name=address]", el).value, username: $("[name=username]", el).value,
+      has_password: !!src || !!pw.value, copy_from: src, preview: "" });
+    const fresh = proxiesEl.lastElementChild;
+    if (!src && pw.value) $("[name=password]", fresh).value = pw.value;
+    refreshChecks(); $("[name=isp]", fresh).focus();
+  };
+  proxiesEl.append(el);
+}
+
+function proxyList() {
+  return [...proxiesEl.querySelectorAll(".proxy")].map((el, i) => {
+    const id = $("[name=id]", el).value || ("new-" + i);
+    el.dataset.key = id;
+    const c = $("[name=country]", el).value, city = $("[name=city]", el).value, isp = $("[name=isp]", el).value;
+    return { key: id, label: [c, city, isp].filter(Boolean).join(" / ") || id };
+  });
+}
+
+function refreshChecks() {
+  const list = proxyList();
+  sitesEl.querySelectorAll(".site").forEach(s => {
+    const box = $(".chk", s);
+    const prev = box.dataset.init ? JSON.parse(box.dataset.init) : null;
+    // Новый прокси по умолчанию не отмечен: галки ставятся вручную у нужных сайтов.
+    const checked = new Set(box.children.length ? [...box.querySelectorAll("input:checked")].map(i => i.value) : (prev || []));
+    box.innerHTML = list.map(p => `<label><input type="checkbox" value="${p.key}" ${checked.has(p.key) ? "checked" : ""}> ${p.label}</label>`).join("") || `<span class="hint">${T.addFirst}</span>`;
+    delete box.dataset.init;
+  });
+}
+
+function addSite(s = {}) {
+  const el = $("#tplSite").content.firstElementChild.cloneNode(true);
+  $("[name=id]", el).value = s.id || "";
+  $("[name=name]", el).value = s.name || "";
+  $("[name=title]", el).value = s.title || "";
+  $("[name=main]", el).value = s.main || "";
+  $("[name=backup]", el).value = s.backup || "";
+  if (s.proxies) $(".chk", el).dataset.init = JSON.stringify(s.proxies);
+  $(".del", el).onclick = () => el.remove();
+  sitesEl.append(el);
+  refreshChecks();
+}
+
+// Названия стран на языке интерфейса.
+try {
+  const dn = new Intl.DisplayNames([document.documentElement.lang], { type: "region" });
+  document.querySelectorAll('#tplProxy')[0].content.querySelectorAll('option[value]:not([value=""])').forEach(o => { try { o.textContent = dn.of(o.value) + " (" + o.value + ")"; } catch (_) {} });
+} catch (_) {}
+FORM.proxies.forEach(addProxy);
+if (!FORM.proxies.length) addProxy();
+FORM.sites.forEach(addSite);
+if (!FORM.sites.length) addSite();
+$("#addProxy").onclick = () => { addProxy(); refreshChecks(); };
+$("#addSite").onclick = () => addSite();
+
+$("#save").onclick = async () => {
+  const proxies = [...proxiesEl.querySelectorAll(".proxy")].map(el => ({
+    id: $("[name=id]", el).value, copy_from: $("[name=copy_from]", el).value, isp: $("[name=isp]", el).value,
+    country: $("[name=country]", el).value, city: $("[name=city]", el).value,
+    address: $("[name=address]", el).value, username: $("[name=username]", el).value, password: $("[name=password]", el).value,
+    line: $("[name=line]", el).value,
+    ...($("[name=isp_code]", el).dataset.dirty ? { isp_code: $("[name=isp_code]", el).value } : {}),
+    _key: el.dataset.key,
+  }));
+  const sites = [...sitesEl.querySelectorAll(".site")].map(el => ({
+    id: $("[name=id]", el).value, name: $("[name=name]", el).value, title: $("[name=title]", el).value,
+    main: $("[name=main]", el).value, backup: $("[name=backup]", el).value,
+    proxies: [...el.querySelectorAll(".chk input:checked")].map(i => i.value),
+  }));
+  const checks = {
+    paused: $("#ckPaused").checked, quick_interval_min: +$("#ckQuick").value, quick_max_kb: +$("#ckKb").value,
+    retries: +$("#ckRetries").value, alarm_enabled: $("#ckAlarm").checked, alarm_cooldown_min: +$("#ckCooldown").value, proxy_alert_min: +$("#ckProxyAlert").value,
+    full_every_h: $("#ckFull").value, full_times: $("#ckTimes").value, limit_hours: $("#ckLimit").checked,
+    active_from: $("#ckFrom").value, active_to: $("#ckTo").value, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    price_per_gb: +$("#ckPrice").value, multiplier: +$("#ckMult").value,
+  };
+  const access = { admin_user: $("#adminUser").value, admin_password: $("#adminPw").value,
+    viewer_user: $("#viewerUser").value, viewer_password: $("#viewerPw").value };
+  $("#status").textContent = T.saving;
+  const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxies, sites, access, checks }) });
+  const j = await r.json().catch(() => ({ ok: false, errors: [T.serverErr] }));
+  if (j.ok) { location.href = "/settings?saved=1"; return; }
+  $("#status").textContent = "";
+  const box = $("#errors"); box.style.display = ""; box.textContent = (j.errors || [j.detail || "Ошибка"]).join("\n");
+  window.scrollTo(0, 0);
+};
+
+// ---------- подсчёт расхода ----------
+function pairsNow() {
+  let n = 0;
+  sitesEl.querySelectorAll(".site").forEach(el => {
+    const mirrors = ($("[name=main]", el).value + "\n" + $("[name=backup]", el).value).split(/[\s,;]+/).filter(Boolean).length;
+    n += mirrors * el.querySelectorAll(".chk input:checked").length;
+  });
+  return n;
+}
+const UMB = LANG_CUR === "en" ? "MB" : "МБ", UGB = LANG_CUR === "en" ? "GB" : "ГБ";
+function mb(x) { return x >= 1024 ? (x / 1024).toFixed(1) + " " + UGB : x >= 10 ? Math.round(x) + " " + UMB : x.toFixed(1) + " " + UMB; }
+function usd(x) { return "$" + (x < 1 ? x.toFixed(2) : x.toFixed(1)); }
+function activeShare() {
+  if (!$("#ckLimit").checked) return 1;
+  const [a, b] = [$("#ckFrom").value, $("#ckTo").value].map(t => { const [h, m] = (t || "0:0").split(":").map(Number); return h * 60 + m; });
+  const span = b > a ? b - a : 1440 - a + b;
+  return Math.max(0, Math.min(1, span / 1440));
+}
+function recalc() {
+  const P = pairsNow(), mult = Math.max(1, +$("#ckMult").value || 1), price = +$("#ckPrice").value || 0;
+  const realKb = TRAFFIC.measured ? TRAFFIC.quick_bytes / 1024 / TRAFFIC.measured * 1.15 : 0;
+  const capKb = +$("#ckKb").value;
+  const quickKb = realKb ? Math.min(realKb, capKb) : Math.min(CK.quick_kb, capKb);
+  const fullMb = CK.full_mb, share = activeShare(), paused = $("#ckPaused").checked;
+  const qi = +$("#ckQuick").value;
+  const quickDay = !qi ? 0 : P * (1440 / qi) * share * quickKb / 1024 * mult;
+  const fv = $("#ckFull").value;
+  const fullRuns = fv === "custom" ? $("#ckTimes").value.split(/[,;]/).filter(x => x.trim()).length : fv === "0" ? 0 : 24 / +fv * share;
+  const fullDay = fullRuns * P * fullMb * mult;
+  const alarmOne = P * fullMb * mult;
+  const cell = (d) => d ? `${mb(d)} / ${CT.day} · <b>${usd(d * 30 / 1024 * price)}</b> / ${CT.month}` : "—";
+  $("#costQuick").innerHTML = cell(quickDay);
+  $("#costFull").innerHTML = cell(fullDay);
+  $("#costAlarm").innerHTML = $("#ckAlarm").checked ? `${mb(alarmOne)} · ${usd(alarmOne / 1024 * price)}` : "—";
+  const day = quickDay + fullDay;
+  let txt = (paused ? CT.ifResumed + " · " : "") + `${CT.total}: ${mb(day)} / ${CT.day} ≈ ${mb(day * 30)} ≈ ${usd(day * 30 / 1024 * price)} / ${CT.month} · ${fmtS(CT.pairs, { n: P })}`;
+  const left = +$("#ckLeft").value;
+  if (left && day > 0) {
+    const hours = left / (day / 24);
+    txt += ` · ${fmtS(CT.trial, { mb: left })} ${hours < 48 ? Math.round(hours) + " " + CT.h : Math.round(hours / 24) + " " + CT.d}`;
+  }
+  $("#costTotal").textContent = txt;
+  $("#costBasis").textContent = fmtS(CT.basis, { kb: Math.round(quickKb), src: realKb ? CT.real : CT.guess, mb: fullMb }) + (mult > 1 ? ` ×${mult}` : "");
+  $("#pausedNote").style.display = paused ? "" : "none";
+  $("#ckTimes").style.display = fv === "custom" ? "" : "none";
+}
+$("#tzName").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+document.addEventListener("input", recalc);
+document.addEventListener("change", recalc);
+document.addEventListener("click", ev => { if (ev.target.closest(".del, .copy, #addProxy, #addSite")) setTimeout(recalc, 0); });
+recalc();
+// Копировать публичную ссылку (start-share.bat)
+(function(){
+  const b = document.getElementById('shareCopy'), inp = document.getElementById('shareUrl');
+  if (!b || !inp) return;
+  b.addEventListener('click', async () => {
+    const label = b.textContent;
+    try { await navigator.clipboard.writeText(inp.value); }
+    catch (e) { inp.select(); document.execCommand('copy'); }
+    b.textContent = b.dataset.done; setTimeout(() => { b.textContent = label; }, 1500);
+  });
+})();
+</script>
+{% endblock %}

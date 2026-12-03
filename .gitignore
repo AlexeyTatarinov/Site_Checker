@@ -8,3 +8,5 @@ config.yaml
 data/
 .pytest_cache/
 demo/
+backup/
+tools/
