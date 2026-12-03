@@ -52,8 +52,8 @@
 
 ## На сервере (VPS)
 
-* `docker compose` теперь подключает `config.yaml` и `.env` для записи, чтобы настройки и токен сохранялись со страницы.
-* Для пушей нужен https: `DOMAIN=status.example.com docker compose --profile https up -d --build`.
+* Настройки и токен сохраняются со страницы в папку сервера (config.yaml и .env лежат рядом, см. deploy/ из PR про VPS).
+* Для пушей нужен https на постоянном домене (Caddy из deploy/, DOMAIN в deploy/.env).
 * В «Ссылка на дашборд» можно вписать этот адрес: он появится в конце сообщений в Telegram.
 
 ## Что в config.yaml
