@@ -143,6 +143,11 @@ class Scheduler(threading.Thread):
         while not self._stop.is_set():
             try:
                 schedule = self.manager.config().schedule
+                if not schedule.times:
+                    # Расписание пустое: полные проверки только по кнопке «Проверить сейчас».
+                    self.next_at = None
+                    self._stop.wait(60)
+                    continue
                 self.next_at = next_run_time(datetime.now().astimezone(), schedule)
             except Exception:  # noqa: BLE001
                 log.exception("не удалось прочитать расписание, повтор через минуту")
@@ -160,7 +165,8 @@ class Scheduler(threading.Thread):
                 if datetime.now().astimezone() >= self.next_at:
                     continue  # время пришло: запуск на следующем шаге цикла
                 try:
-                    if next_run_time(datetime.now().astimezone(), self.manager.config().schedule) != self.next_at:
+                    sch = self.manager.config().schedule
+                    if not sch.times or next_run_time(datetime.now().astimezone(), sch) != self.next_at:
                         break
                 except Exception:  # noqa: BLE001
                     pass

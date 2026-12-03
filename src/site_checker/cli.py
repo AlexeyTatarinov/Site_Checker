@@ -63,7 +63,10 @@ def main(argv: list[str] | None = None) -> int:
         jobs = cfg.jobs()
         mirrors = sum(len(s.mirror_list()) for s in cfg.sites)
         print(f"OK: сайтов {len(cfg.sites)}, зеркал {mirrors}, прокси {len(cfg.proxies)}, проверок за прогон {len(jobs)}")
-        print(f"Расписание: {', '.join(cfg.schedule.times)} ({cfg.schedule.timezone})")
+        if cfg.schedule.times:
+            print(f"Расписание: {', '.join(cfg.schedule.times)} ({cfg.schedule.timezone})")
+        else:
+            print("Расписание: полные проверки только по кнопке «Проверить сейчас»")
         for p in cfg.proxies:
             print(f"  прокси {p.id}: {p.label()} {'(без прокси)' if p.is_direct else p.server}{' с логином' if p.username else ''}")
         return 0
