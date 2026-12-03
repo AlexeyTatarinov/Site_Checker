@@ -21,7 +21,12 @@ import time
 from pathlib import Path
 
 COOKIE = "br_session"
-MAX_AGE = 30 * 24 * 3600  # 30 дней
+MAX_AGE = 30 * 24 * 3600  # зритель: 30 дней
+ADMIN_MAX_AGE = 7 * 24 * 3600  # администратор: 7 дней, потом вход заново
+
+
+def max_age(role: str) -> int:
+    return ADMIN_MAX_AGE if role == "admin" else MAX_AGE
 
 
 def admin_user() -> str:
@@ -62,7 +67,7 @@ def _pw_tag(password: str) -> str:
 
 def make_token(role: str, data_dir: Path) -> str:
     pw = admin_password() if role == "admin" else viewer_password()
-    payload = f"{role}|{int(time.time()) + MAX_AGE}|{_pw_tag(pw)}"
+    payload = f"{role}|{int(time.time()) + max_age(role)}|{_pw_tag(pw)}"
     sig = hmac.new(_secret(data_dir), payload.encode(), hashlib.sha256).hexdigest()
     return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode()
 
@@ -108,10 +113,36 @@ def viewer_allowed(path: str, method: str) -> bool:
     return path in VIEWER_PATHS or path.startswith(VIEWER_PREFIXES)
 
 
-def weak_password(pw: str) -> bool:
-    """Слишком простой пароль для показа в интернете: короче 8 символов, одни цифры или 1-2 разных символа."""
+# Пароли, которые подбирают первыми. Сравниваем без учёта регистра и без цифр/знаков в конце.
+COMMON = {
+    "password", "passw0rd", "qwerty", "qwertyuiop", "asdfgh", "zxcvbn", "admin", "administrator", "viewer",
+    "letmein", "welcome", "iloveyou", "monkey", "dragon", "master", "secret", "login", "abc", "abcdef",
+    "test", "testing", "braverave", "olasbet", "changeme", "default", "parol", "privet", "1q2w3e", "1q2w3e4r",
+    "qazwsx", "zaq12wsx", "superman", "football", "sunshine", "trustno",
+}
+
+
+_LEET = str.maketrans({"@": "a", "0": "o", "1": "i", "3": "e", "$": "s", "4": "a", "5": "s", "7": "t"})
+
+
+def weak_password(pw: str, user: str = "") -> bool:
+    """Слишком простой пароль для показа в интернете.
+
+    Нужно: от 8 символов, есть и буквы, и цифры, не меньше 4 разных символов, не из списка
+    самых частых паролей (password1, qwerty123, admin2024 …) и не логин с цифрами в конце.
+    """
     pw = pw or ""
-    return len(pw) < 8 or pw.isdigit() or len(set(pw)) <= 2
+    if len(pw) < 8 or len(set(pw)) < 4:
+        return True
+    if not any(c.isalpha() for c in pw) or not any(c.isdigit() for c in pw):
+        return True
+    user = (user or "").strip().lower()
+    low = pw.lower()
+    for v in (low, low.translate(_LEET)):  # P@ssw0rd → password
+        core = v.rstrip("0123456789!@#$%^&*._-")  # admin2024! → admin
+        if core in COMMON or v in COMMON or (user and user in (v, core)):
+            return True
+    return False
 
 
 class LoginLimiter:
@@ -122,7 +153,7 @@ class LoginLimiter:
     (на случай перебора с множества адресов). Удачный вход сбрасывает счётчик адреса.
     """
 
-    MAX_FAILS = 5
+    MAX_FAILS = 3
     GLOBAL_FAILS = 50
     WINDOW = 10 * 60
     BLOCK = 15 * 60
@@ -139,7 +170,18 @@ class LoginLimiter:
     def blocked(self, ip: str, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         with self._lock:
-            return self._blocked.get(ip, 0) > now or self._blocked.get("*", 0) > now
+            if self._blocked.get(ip, 0) > now:
+                return True
+            # Общая блокировка не касается входа с самого компьютера, где запущена программа:
+            # иначе перебором из интернета можно было бы запереть администратора снаружи.
+            return ip not in LOCAL and self._blocked.get("*", 0) > now
+
+    def left(self, ip: str, now: float | None = None) -> int:
+        """Сколько неверных попыток осталось до блокировки."""
+        now = time.time() if now is None else now
+        with self._lock:
+            n = len([t for t in self._fails.get(ip, []) if t > now - self.WINDOW])
+        return max(0, self.MAX_FAILS - n)
 
     def fail(self, ip: str, now: float | None = None) -> None:
         now = time.time() if now is None else now
@@ -161,10 +203,13 @@ class LoginLimiter:
             self._fails.pop(ip, None)
 
 
+LOCAL = ("127.0.0.1", "::1")
+
+
 def client_ip(request) -> str:
     """Адрес посетителя. За туннелем Cloudflare подключение идёт с 127.0.0.1, настоящий адрес в CF-Connecting-IP."""
     host = request.client.host if request.client else ""
-    if host in ("127.0.0.1", "::1"):
+    if host in LOCAL:
         cf = request.headers.get("cf-connecting-ip")
         if cf:
             return cf.strip()
@@ -172,3 +217,67 @@ def client_ip(request) -> str:
         if fwd:
             return fwd.split(",")[0].strip()
     return host or "?"
+
+
+def _host_of(value: str | None) -> str:
+    from urllib.parse import urlsplit
+
+    if not value:
+        return ""
+    try:
+        return (urlsplit(value).netloc or "").lower()
+    except ValueError:
+        return "?"
+
+
+def allowed_hosts(request, extra: tuple[str, ...] = ()) -> set[str]:
+    hosts = {(request.headers.get("host") or "").lower()}
+    if request.client and request.client.host in LOCAL:
+        fwd = request.headers.get("x-forwarded-host")
+        if fwd:
+            hosts.add(fwd.split(",")[0].strip().lower())
+    hosts.update(h.lower() for h in extra if h)
+    hosts.discard("")
+    return hosts
+
+
+def same_origin(request, extra: tuple[str, ...] = ()) -> bool:
+    """Защита от подделки запросов с чужих сайтов (CSRF).
+
+    Браузер всегда указывает, с какой страницы отправлена форма или fetch (Origin, иначе Referer).
+    Изменять что-то можно только со страниц самой программы. Запросы без этих заголовков
+    (не из браузера: curl, тесты) пропускаем: чужой сайт не может заставить браузер их убрать.
+    """
+    origin = request.headers.get("origin")
+    if origin is not None:
+        if origin.strip().lower() == "null":
+            return False
+        return _host_of(origin) in allowed_hosts(request, extra)
+    ref = request.headers.get("referer")
+    if ref:
+        return _host_of(ref) in allowed_hosts(request, extra)
+    return True
+
+
+LOCAL_NAMES = ("127.0.0.1", "localhost", "[::1]")
+
+
+def local_host_header(request) -> bool:
+    """Адрес в строке браузера указывает на этот компьютер (защита от DNS rebinding в режиме без пароля)."""
+    host = (request.headers.get("host") or "").lower()
+    name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    return name in LOCAL_NAMES
+
+
+def safe_back(request, default: str = "/") -> str:
+    """Куда вернуться после кнопки: только на страницу этой же программы, не на чужой сайт."""
+    from urllib.parse import urlsplit
+
+    ref = request.headers.get("referer")
+    if not ref or _host_of(ref) not in allowed_hosts(request):
+        return default
+    u = urlsplit(ref)
+    path = u.path or "/"
+    if not path.startswith("/") or path.startswith("//"):
+        return default
+    return path + (f"?{u.query}" if u.query else "")

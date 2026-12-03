@@ -64,7 +64,7 @@ def test_admin_and_viewer_roles(tmp_path, monkeypatch):
     r = anon.get("/", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
     assert anon.get("/api/map").status_code == 401
-    assert anon.post("/login", data={"username": "admin", "password": "bad"}, follow_redirects=False).headers["location"] == "/login?err=1"
+    assert anon.post("/login", data={"username": "admin", "password": "bad"}, follow_redirects=False).headers["location"].startswith("/login?err=1")
 
     # Один логин зрителя для многих: две независимые сессии работают одновременно.
     v1, v2 = TestClient(app), TestClient(app)
