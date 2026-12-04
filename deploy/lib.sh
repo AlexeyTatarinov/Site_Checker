@@ -16,7 +16,11 @@ die()  { printf '\033[1;31mОшибка: %s\033[0m\n' "$*" >&2; exit 1; }
 
 need_root() { [ "$(id -u)" -eq 0 ] || die "запустите через sudo: sudo $0 $*"; }
 
-dc() { docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/docker-compose.yml" "$@"; }
+# Версия (коммит и дата) вписывается в образ при сборке: её показывает страница «Обновление».
+dc() {
+  BRAVERAVE_VERSION="$(git -C "$REPO_DIR" log -1 --format='%h %cI' 2>/dev/null || echo dev)"; export BRAVERAVE_VERSION
+  docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/docker-compose.yml" "$@"
+}
 
 # Программа отвечает на 127.0.0.1:8000 (снаружи закрыто, наружу смотрит только Caddy).
 wait_healthy() {

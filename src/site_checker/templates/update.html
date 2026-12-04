@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}{{ _("up_title") }} · BraveRave{% endblock %}
+{% block head %}
+<style>
+.ver { font-family: ui-monospace, Consolas, monospace; background: var(--bg); padding: 1px 6px; border-radius: 6px; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+button { font: inherit; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+button.primary { background: var(--accent); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+.state { padding: 10px 14px; border-radius: 8px; margin-top: 12px; }
+.st-ok { background: var(--ok-bg); color: var(--ok); }
+.st-bad { background: var(--bad-bg); color: var(--bad); }
+.st-run { background: var(--partial-bg); color: var(--partial); }
+ul.commits { list-style: none; padding: 0; margin: 8px 0 0; }
+ul.commits li { padding: 6px 0; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+ul.commits .d { color: var(--muted); font-size: 12px; min-width: 120px; }
+pre.log { margin: 8px 0 0; padding: 10px; background: var(--bg); border-radius: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+.hint { font-size: 12px; color: var(--muted); }
+</style>
+{% endblock %}
+{% block body %}
+<div style="max-width:900px;margin:0 auto">
+<header>
+  <h1><a href="/">←</a> {{ _("up_title") }}</h1>
+  {% include "partials/langs.html" %}
+</header>
+
+<div class="card">
+  <div>{{ _("up_running") }}: <span class="ver" id="runVer">{{ u.running.commit }}</span> <span class="hint" id="runDate">{{ u.running.date }}</span></div>
+  <div id="avail" style="margin-top:10px"></div>
+  <div id="state"></div>
+  {% if running %}<p class="hint">⚠ {{ _("up_busy_check") }}</p>{% endif %}
+  <div class="btns">
+    <button id="checkBtn">{{ _("up_check") }}</button>
+    <button class="primary" id="updBtn">{{ _("up_install") }}</button>
+  </div>
+  <p class="hint" style="margin-top:12px">{{ _("up_note") }}</p>
+</div>
+
+<div class="card" id="logCard" hidden>
+  <h2>{{ _("up_log") }}</h2>
+  <pre class="log" id="log"></pre>
+</div>
+</div>
+
+<script>
+const L = {
+  new: {{ _("up_new", n="{n}")|tojson }}, none: {{ _("up_none")|tojson }}, never: {{ _("up_never")|tojson }},
+  checked: {{ _("up_checked")|tojson }}, restart: {{ _("up_restart")|tojson }}, stale: {{ _("up_stale")|tojson }},
+  confirm: {{ _("up_confirm")|tojson }}, prev: {{ _("up_prev")|tojson }},
+  st: {
+    queued: {{ _("up_st_queued")|tojson }}, checking: {{ _("up_st_checking")|tojson }},
+    updating: {{ _("up_st_updating")|tojson }}, rolling_back: {{ _("up_st_rolling_back")|tojson }},
+    done: {{ _("up_st_done")|tojson }}, failed: {{ _("up_st_failed")|tojson }}, rolled_back: {{ _("up_st_rolled_back")|tojson }},
+  },
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const when = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? esc(iso) : d.toLocaleString(); };
+let u = {{ u|tojson }};
+let offline = false;
+
+function draw() {
+  const st = u.status || {};
+  $("runVer").textContent = u.running.commit;
+  $("runDate").textContent = u.running.date || "";
+  const av = u.available || [];
+  let a = "";
+  if (!st.checked_at) a = `<span class="hint">${esc(L.never)}</span>`;
+  else if (!av.length) a = `${esc(L.none)} <span class="hint">(${esc(L.checked)} ${when(st.checked_at)})</span>`;
+  else a = `<b>${esc(L.new.replace("{n}", av.length))}</b> <span class="hint">(${esc(L.checked)} ${when(st.checked_at)})</span>`
+    + `<ul class="commits">${av.map((c) => `<li><span class="d">${when(c.date)}</span><span class="ver">${esc(c.commit)}</span><span>${esc(c.subject)}</span></li>`).join("")}</ul>`;
+  $("avail").innerHTML = a;
+
+  let s = "", cls = "";
+  const pend = u.pending;
+  if (offline) { s = L.restart; cls = "st-run"; }
+  else if (pend && pend.stale) { s = L.stale; cls = "st-bad"; }
+  else if (pend) { s = L.st.queued; cls = "st-run"; }
+  else if (st.state && L.st[st.state]) {
+    s = L.st[st.state] + (st.step ? ": " + st.step : "");
+    cls = u.busy ? "st-run" : (st.state === "done" ? "st-ok" : (st.state === "failed" || st.state === "rolled_back") ? "st-bad" : "");
+    if (st.state === "updating" && /restart|перезап/i.test(st.step || "")) s += ". " + L.restart;
+    if (!u.busy && st.finished_at && st.state !== "checking") s += ` (${when(st.finished_at)})`;
+    if (st.state === "done" && st.previous && st.previous.commit) s += ` · ${L.prev} ${st.previous.commit}`;
+    if (st.error) s += "\n" + st.error;
+  }
+  $("state").innerHTML = s ? `<div class="state ${cls}" style="white-space:pre-line">${esc(s)}</div>` : "";
+  const busy = offline || u.busy || (pend && !pend.stale);
+  $("checkBtn").disabled = busy;
+  $("updBtn").disabled = busy || !av.length;
+  if (st.log) { $("logCard").hidden = false; $("log").textContent = st.log; }
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/update", { cache: "no-store" });
+    if (r.status === 401 || r.redirected) { location.href = "/login"; return; }
+    u = await r.json(); offline = false;
+  } catch (e) { offline = true; }
+  draw();
+  const active = offline || u.busy || (u.pending && !u.pending.stale);
+  setTimeout(poll, active ? 2000 : 15000);
+}
+
+async function ask(action) {
+  if (action === "update" && !confirm(L.confirm)) return;
+  $("checkBtn").disabled = $("updBtn").disabled = true;
+  try {
+    const r = await fetch("/api/update/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    u = await r.json();
+  } catch (e) { offline = true; }
+  draw();
+}
+$("checkBtn").onclick = () => ask("check");
+$("updBtn").onclick = () => ask("update");
+draw();
+setTimeout(poll, 2000);
+</script>
+{% endblock %}

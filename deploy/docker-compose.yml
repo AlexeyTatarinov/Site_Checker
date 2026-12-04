@@ -11,11 +11,16 @@ services:
   app:
     build:
       context: ..
+      args:
+        BRAVERAVE_VERSION: ${BRAVERAVE_VERSION:-dev}   # коммит и дата, подставляет deploy/lib.sh
     image: braverave:latest
     restart: unless-stopped
     network_mode: host
     environment:
       TZ: ${TZ:-UTC}
+      # Кнопка «Обновить» (Ещё → Обновление). Программа только кладёт просьбу в update/request.json,
+      # обновляет служба сервера deploy/updater.sh. Выключить: 0.
+      SITE_CHECKER_UPDATER: ${UPDATER:-1}
     volumes:
       # config.yaml, .env (пароли), data/ (база, скриншоты, отчёты), backup/: всё на диске сервера,
       # переживает обновления и пересборку.

@@ -28,6 +28,10 @@ RUN pip install --no-cache-dir . \
  && useradd --uid 10001 --create-home --shell /usr/sbin/nologin braverave \
  && mkdir -p /srv/braverave && chown braverave:braverave /srv/braverave
 
+# Версия для страницы «Обновление» (коммит и дата, их передаёт deploy/lib.sh). В конце, чтобы не сбивать кэш сборки.
+ARG BRAVERAVE_VERSION=dev
+ENV BRAVERAVE_VERSION=${BRAVERAVE_VERSION}
+
 # Не root: даже если в программе найдётся дыра, сервер целиком она не отдаст.
 USER braverave
 VOLUME ["/srv/braverave"]

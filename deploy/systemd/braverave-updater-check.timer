@@ -1,0 +1,10 @@
+[Unit]
+Description=BraveRave: проверять обновления раз в 6 часов
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

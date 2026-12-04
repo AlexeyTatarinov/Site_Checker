@@ -1,0 +1,8 @@
+[Unit]
+Description=BraveRave: есть ли обновления на GitHub (только проверка)
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@DEPLOY_DIR@/updater.sh check
+TimeoutStartSec=5min
