@@ -1,0 +1,16 @@
+{# Шапка и вкладки страниц настроек. Нужны: tab, form, problem, saved, access_warn. #}
+<header class="sh">
+  <h1><a href="/" style="color:inherit">{{ _("back_to_map") }}</a> · {{ _("settings") }}</h1>
+  <div style="display:flex;gap:10px;align-items:center">{% include "partials/langs.html" %}{% if login_on %}<a href="/logout">{{ _("logout") }}</a>{% endif %}</div>
+</header>
+<nav class="stabs" aria-label="{{ _('settings') }}">
+  <a href="/settings" class="{{ 'on' if tab == 'checks' }}">{{ _("tab_checks") }}</a>
+  <a href="/settings/proxies" class="{{ 'on' if tab == 'proxies' }}">{{ _("set_proxies") }} <span class="cnt">{{ form.proxies | length }}</span></a>
+  <a href="/settings/sites" class="{{ 'on' if tab == 'sites' }}">{{ _("set_sites") }} <span class="cnt">{{ form.sites | length }}</span></a>
+  <a href="/settings/access" class="{{ 'on' if tab == 'access' }}">{{ _("set_access") }}{% if access_warn %} <span class="warn-dot" title="{{ _('set_access_open') }}"></span>{% endif %}</a>
+  <a href="/settings/alerts" class="{{ 'on' if tab == 'alerts' }}">{{ _("al_title") }}</a>
+</nav>
+{% if saved and tab == 'checks' %}<div class="msg ok">{{ _("set_saved") | safe }}</div>{% endif %}
+{% if problem and not saved %}<div class="msg partial">{{ _("set_not_ready") }} {{ problem }}</div>{% endif %}
+<div class="msg bad" id="errors" style="display:none"></div>
+<div class="toast" id="toast" role="status">{% if saved and tab != 'checks' %}{{ _("set_saved_short") }}{% endif %}</div>

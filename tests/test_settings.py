@@ -27,7 +27,7 @@ def _app(tmp_path, monkeypatch, cfg=CFG, env="PROXY_INDIA=http://u:secret_countr
 
 def test_form_shows_current_settings_without_password(tmp_path, monkeypatch):
     c = _app(tmp_path, monkeypatch)
-    html = c.get("/settings").text
+    html = c.get("/settings/proxies").text
     assert "h.example:1000" in html and "secret" not in html
 
 
@@ -64,7 +64,7 @@ def test_errors_are_reported_and_nothing_written(tmp_path, monkeypatch):
     c = _app(tmp_path, monkeypatch)
     before = (tmp_path / "config.yaml").read_text(encoding="utf-8")
     r = c.post("/api/settings", json={"proxies": [{"country": "IN", "address": "bad address"}], "sites": []}).json()
-    assert not r["ok"] and len(r["errors"]) == 2
+    assert not r["ok"] and len(r["errors"]) == 1
     assert (tmp_path / "config.yaml").read_text(encoding="utf-8") == before
 
 
@@ -176,7 +176,7 @@ def test_scheme_plus_colon_line(tmp_path, monkeypatch):
     form["proxies"].pop()
     assert c.post("/api/settings", json=form).json().get("ok")
     assert load_config(tmp_path / "config.yaml").proxies[0].password == "pw_country-AR"
-    assert "evomi.com:1000:bob:" in c.get("/settings").text
+    assert "evomi.com:1000:bob:" in c.get("/settings/proxies").text
 
 
 def test_fetch_html_measures_bytes(monkeypatch):
@@ -191,9 +191,49 @@ def test_fetch_html_measures_bytes(monkeypatch):
     assert r.bytes_down == len(body) and len(html) == len(body)
 
 
-def test_site_without_proxies_is_an_error(tmp_path, monkeypatch):
+def test_site_without_proxies_is_saved_but_flagged(tmp_path, monkeypatch):
+    """Сайт без прокси сохраняется (на вкладке «Сайты» он помечен «не проверяется»), а сайт без зеркал нет."""
     c = _app(tmp_path, monkeypatch)
-    form = {"proxies": [{"id": "india-1", "country": "IN", "address": "h.example:1000", "username": "u"}],
-            "sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}
-    r = c.post("/api/settings", json=form).json()
+    r = c.post("/api/settings", json={"sites": [{"id": "s", "name": "S", "main": "https://a.com", "proxies": []}]}).json()
+    assert r["ok"], r
+    assert load_config(tmp_path / "config.yaml").sites[0].proxies == []
+    r = c.post("/api/settings", json={"sites": [{"id": "s", "name": "S", "main": "", "proxies": ["india-1"]}]}).json()
     assert not r["ok"] and "S" in r["errors"][0]
+
+
+def test_tabs_save_only_their_part(tmp_path, monkeypatch):
+    """Вкладка «Прокси» шлёт только прокси, «Сайты» только сайты: остальное не трогается, .env не переписывается зря."""
+    c = _app(tmp_path, monkeypatch, env="PROXY_INDIA=http://u:secret_country-IN@h.example:1000\n")
+    env_before = (tmp_path / ".env").read_text(encoding="utf-8")
+    # прокси: только подпись поменяли, плюс новый прокси из строки, привязанный к сайту из окна прокси
+    form = {"proxies": [{"id": "india-1", "country": "IN", "isp": "Jio", "address": "h.example:1000", "username": "u", "_key": "india-1"},
+                        {"id": "", "country": "", "line": "h.example:1000:u2:pw_country-AR_isp-claro", "_key": "new-0", "city": "Buenos Aires"}],
+            "attach": {"new-0": ["s"]}}
+    form["proxies"][1]["country"] = "AR"
+    assert c.post("/api/settings", json=form).json()["ok"]
+    assert (tmp_path / ".env").read_text(encoding="utf-8").startswith(env_before)  # строку india-1 не переписали
+    raw = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+    assert raw["proxies"][0] == {"id": "india-1", "country": "IN", "isp": "Jio", "proxy": "${PROXY_INDIA}"}
+    new_id = raw["proxies"][1]["id"]
+    assert raw["sites"][0]["proxies"] == ["india-1", new_id] and raw["sites"][0]["mirrors"]["main"] == ["https://a.com"]
+    # сайты: только сайты, прокси остаются
+    r = c.post("/api/settings", json={"sites": [{"id": "s", "name": "S", "main": "a.com", "backup": "b.com", "proxies": [new_id]},
+                                                {"id": "", "name": "Two", "main": "two.com", "proxies": ["india-1", "ghost"]}]}).json()
+    assert r["ok"], r
+    cfg = load_config(tmp_path / "config.yaml")
+    assert [p.id for p in cfg.proxies] == ["india-1", new_id] and cfg.proxies[1].password == "pw_country-AR_isp-claro"
+    assert cfg.sites[0].proxies == [new_id] and cfg.sites[1].proxies == ["india-1"] and cfg.sites[0].mirrors.backup == ["https://b.com"]
+    # удаление прокси отвязывает его от сайтов
+    r = c.post("/api/settings", json={"proxies": [{"id": "india-1", "country": "IN", "address": "h.example:1000", "username": "u"}]}).json()
+    assert r["ok"], r
+    cfg = load_config(tmp_path / "config.yaml")
+    assert [p.id for p in cfg.proxies] == ["india-1"] and cfg.sites[0].proxies == [] and cfg.sites[1].proxies == ["india-1"]
+
+
+def test_settings_tabs_render(tmp_path, monkeypatch):
+    c = _app(tmp_path, monkeypatch)
+    for tab, marker in (("", 'id="checksCard"'), ("/proxies", 'id="pxWin"'), ("/sites", 'id="stWin"'),
+                        ("/access", 'id="adminUser"'), ("/alerts", 'id="alertsCard"')):
+        html = c.get("/settings" + tab).text
+        assert marker in html and 'class="stabs"' in html and "secret" not in html
+    assert c.get("/settings/nope").headers.get("location", "/settings") == "/settings"

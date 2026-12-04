@@ -1,0 +1,282 @@
+{% extends "base.html" %}
+{% block title %}{{ _("set_proxies") }} · {{ _("settings") }} · BraveRave{% endblock %}
+{% block head %}{% include "partials/settings_style.html" %}{% endblock %}
+{% block body %}
+{% include "partials/settings_nav.html" %}
+
+<div class="phead">
+  <div><h2>{{ _("set_proxies") }}</h2><div class="sub">{{ _("px_intro") }}</div></div>
+  <div class="acts">
+    <button type="button" class="btn2" id="bulkBtn">{{ _("px_bulk") }}</button>
+    <button type="button" id="addBtn">{{ _("set_add_proxy") }}</button>
+  </div>
+</div>
+<div id="list"></div>
+
+{# ---------- окно: один прокси ---------- #}
+<dialog class="win" id="pxWin">
+  <form method="dialog" class="wh"><h2 id="pxTitle"></h2><button class="x" aria-label="✕">✕</button></form>
+  <div class="wb">
+    <div>
+      <label class="f">{{ _("set_line") }}<input name="line" class="mono" autocomplete="off" spellcheck="false"></label>
+      <div class="parse" id="pxParse" style="margin-top:6px"></div>
+    </div>
+    <div class="grid" style="grid-template-columns: 1.3fr 1fr 1fr">
+      <label class="f">{{ _("set_country") }}
+        <select name="country"><option value="">{{ _("set_no_country") }}</option>
+          {% for code, name in countries %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}</select></label>
+      <label class="f">{{ _("set_isp_label") }}<input name="isp" placeholder="Jio"></label>
+      <label class="f">{{ _("set_city_label") }}<input name="city" placeholder="Delhi"></label>
+    </div>
+    <div>
+      <div class="sec"><span>{{ _("px_sites") }}</span></div>
+      <div class="togs" id="pxSites"></div>
+    </div>
+    <details class="adv">
+      <summary>{{ _("set_advanced") }}</summary>
+      <div class="grid" style="margin-top:8px">
+        <label class="f">{{ _("set_address") }}<input name="address" class="mono" placeholder="core-residential.evomi.com:1000" autocomplete="off"></label>
+        <label class="f">{{ _("set_login") }}<input name="username" autocomplete="off"></label>
+        <label class="f">{{ _("set_password") }}<input name="password" type="password" autocomplete="new-password"></label>
+        <label class="f">{{ _("set_isp_code") }}<input name="isp_code" placeholder="jio" autocomplete="off"></label>
+      </div>
+      <p class="hint">{{ _("set_direct_hint") }} {{ _("set_isp_hint") }}</p>
+    </details>
+  </div>
+  <div class="wf"><span class="err" id="pxErr"></span>
+    <button type="button" class="ghost" data-close>{{ _("px_cancel") }}</button>
+    <button type="button" id="pxSave">{{ _("set_save") }}</button></div>
+</dialog>
+
+{# ---------- окно: вставить списком ---------- #}
+<dialog class="win" id="bulkWin">
+  <form method="dialog" class="wh"><h2>{{ _("px_bulk") }}</h2><button class="x" aria-label="✕">✕</button></form>
+  <div class="wb">
+    <p class="hint" style="margin:0">{{ _("px_bulk_hint") }}</p>
+    <textarea id="bulkText" spellcheck="false" placeholder="core-residential.evomi.com:1000:login:pass_country-IN_isp-jio&#10;core-residential.evomi.com:1000:login:pass_country-IN_isp-airtel" style="min-height:130px"></textarea>
+    <label class="f" style="max-width:320px">{{ _("px_bulk_country") }}
+      <select id="bulkCountry"><option value="">{{ _("set_no_country") }}</option>
+        {% for code, name in countries %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}</select></label>
+    <div id="bulkPreview"></div>
+    <div>
+      <div class="sec"><span>{{ _("px_sites") }}</span></div>
+      <div class="togs" id="bulkSites"></div>
+    </div>
+  </div>
+  <div class="wf"><span class="err" id="bulkErr"></span>
+    <button type="button" class="ghost" data-close>{{ _("px_cancel") }}</button>
+    <button type="button" id="bulkSave" disabled>{{ _("px_bulk_add") }}</button></div>
+</dialog>
+
+{# ---------- окно: удалить ---------- #}
+<dialog class="win" id="delWin" style="width:min(460px, calc(100vw - 24px))">
+  <form method="dialog" class="wh"><h2>{{ _("px_del_title") }}</h2><button class="x" aria-label="✕">✕</button></form>
+  <div class="wb"><p style="margin:0" id="delText"></p></div>
+  <div class="wf"><span class="err" id="delErr"></span>
+    <button type="button" class="ghost" data-close>{{ _("px_cancel") }}</button>
+    <button type="button" id="delOk" style="background:var(--bad)">{{ _("set_delete") }}</button></div>
+</dialog>
+
+<script>
+const FORM = {{ form | tojson }};
+const L = {
+  add: {{ _("px_add_title") | tojson }}, edit: {{ _("px_edit_title") | tojson }}, copy: {{ _("px_copy_title") | tojson }},
+  noIsp: {{ _("px_no_isp") | tojson }}, direct: {{ _("px_direct") | tojson }}, noSites: {{ _("px_no_sites") | tojson }},
+  sitesFirst: {{ _("px_sites_first") | tojson }}, edit_b: {{ _("px_edit") | tojson }}, copy_b: {{ _("set_copy") | tojson }},
+  del_b: {{ _("set_delete") | tojson }}, lineSaved: {{ _("set_line_saved") | tojson }}, pwSaved: {{ _("set_pw_saved") | tojson }},
+  host: {{ _("px_p_host") | tojson }}, login: {{ _("set_login") | tojson }}, pw: {{ _("set_password") | tojson }},
+  fromPw: {{ _("px_p_from_pw") | tojson }}, bad: {{ _("px_p_bad") | tojson }}, keep: {{ _("px_p_keep") | tojson }}, empty: {{ _("px_p_empty") | tojson }},
+  delUsed: {{ _("px_del_used") | tojson }}, delFree: {{ _("px_del_free") | tojson }},
+  emptyT: {{ _("px_empty_t") | tojson }}, emptyS: {{ _("px_empty_s") | tojson }}, bulkN: {{ _("px_bulk_n") | tojson }},
+  saving: {{ _("set_saving") | tojson }}, serverErr: {{ _("set_server_err") | tojson }},
+  ok: {{ _("px_state_ok") | tojson }}, warn: {{ _("px_state_warn") | tojson }}, none: {{ _("px_state_none") | tojson }},
+};
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
+const toast = $("#toast"); if (toast.textContent.trim()) { toast.classList.add("show"); setTimeout(() => toast.classList.remove("show"), 2200); history.replaceState(null, "", location.pathname); }
+let countryName = (c) => c;
+try { const dn = new Intl.DisplayNames([document.documentElement.lang], { type: "region" }); countryName = (c) => { try { return dn.of(c); } catch (_) { return c; } };
+  document.querySelectorAll("select[name=country] option[value]:not([value='']), #bulkCountry option[value]:not([value=''])").forEach(o => o.textContent = countryName(o.value) + " (" + o.value + ")"); } catch (_) {}
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+
+const sitesOf = (pid) => FORM.sites.filter(s => (s.proxies || []).includes(pid));
+
+// ---------- разбор строки провайдера (как на сервере) ----------
+function parseLine(s) {
+  s = (s || "").trim();
+  if (!s) return null;
+  let host = "", port = "", user = "", pw = "";
+  try {
+    let t = s;
+    if (t.includes("://") && !t.includes("@") && t.split("://")[1].split(":").length >= 4) t = t.split("://")[1];
+    if (t.includes("@") && !t.includes("://")) t = "http://" + t;
+    if (t.includes("://")) { const u = new URL(t); host = u.hostname; port = u.port; user = decodeURIComponent(u.username); pw = decodeURIComponent(u.password); }
+    else { const p = t.split(":"); if (p.length >= 4) { [host, port, user] = p; pw = p.slice(3).join(":"); } else if (p.length === 2) { [host, port] = p; } }
+  } catch (_) { return { bad: true }; }
+  if (!host || !/^\d{1,5}$/.test(port)) return { bad: true };
+  // Evomi и похожие: страна, город и провайдер зашиты в пароль (_country-IN_city-delhi_isp-jio).
+  const g = (k) => { const m = pw.match(new RegExp("_" + k + "-(.*?)(?=_[a-z]+-|$)")); return m ? m[1] : ""; };
+  const nice = (x) => x.replace(/[._]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  return { host, port, user, pw, country: g("country").toUpperCase().slice(0, 2), city: nice(g("city")), isp: nice(g("isp")) };
+}
+function parseHtml(p, saved) {
+  if (!p) return saved ? `${L.keep} <b class="mono">${esc(saved)}</b>` : L.empty;
+  if (p.bad) return L.bad;
+  const bits = [`${L.host}: <b class="mono">${esc(p.host)}:${esc(p.port)}</b>`];
+  if (p.user) bits.push(`${L.login}: <b>${esc(p.user)}</b>`);
+  if (p.pw) bits.push(`${L.pw}: <b>••••••</b>`);
+  const auto = [p.country, p.city, p.isp].filter(Boolean);
+  if (auto.length) bits.push(`${L.fromPw}: <b>${esc(auto.join(" · "))}</b>`);
+  return bits.map(b => `<span>${b}</span>`).join("");
+}
+
+// ---------- список ----------
+function render() {
+  const list = $("#list");
+  if (!FORM.proxies.length) {
+    list.innerHTML = `<div class="empty"><b>${esc(L.emptyT)}</b>${esc(L.emptyS)}</div>`;
+    return;
+  }
+  const groups = {};
+  FORM.proxies.forEach((p, i) => (groups[p.country || ""] ||= []).push([p, i]));
+  const order = Object.keys(groups).sort((a, b) => (a ? countryName(a) : "~").localeCompare(b ? countryName(b) : "~"));
+  list.innerHTML = order.map(c => `
+    <section class="cgroup"><h3>${c ? `<span class="cc">${esc(c)}</span> ${esc(countryName(c))}` : esc({{ _("set_no_country") | tojson }})} · ${groups[c].length}</h3>
+      <div class="plist">${groups[c].map(([p, i]) => {
+        const used = sitesOf(p.id);
+        const state = p.state || "none";
+        return `<div class="prx" data-i="${i}">
+          <span class="dot ${state}" title="${esc(L[state])}"></span>
+          <div><div class="t">${esc(p.isp || L.noIsp)}</div><div class="s">${esc(p.city || "")}</div></div>
+          <div class="addr"><div class="s mono" title="${esc(p.preview)}">${esc(p.address ? p.preview : L.direct)}</div></div>
+          <div class="used chips">${used.length ? used.map(s => `<span class="chip">${esc(s.name || s.id)}</span>`).join("") : `<span class="chip muted">${esc(L.noSites)}</span>`}</div>
+          <div class="acts"><button type="button" class="ghost" data-act="edit">${esc(L.edit_b)}</button><button type="button" class="ghost" data-act="copy" title="{{ _('set_copy_hint') }}">${esc(L.copy_b)}</button><button type="button" class="ghost danger" data-act="del">${esc(L.del_b)}</button></div>
+        </div>`; }).join("")}</div></section>`).join("");
+}
+$("#list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const i = +b.closest(".prx").dataset.i;
+  if (b.dataset.act === "edit") openProxy(i);
+  if (b.dataset.act === "copy") openProxy(i, true);
+  if (b.dataset.act === "del") askDelete(i);
+});
+
+function siteToggles(box, checked) {
+  box.innerHTML = FORM.sites.length
+    ? FORM.sites.map(s => `<label class="tog"><input type="checkbox" value="${esc(s.id)}" ${checked.has(s.id) ? "checked" : ""}><span>${esc(s.name || s.id)}</span></label>`).join("")
+    : `<span class="hint">${esc(L.sitesFirst)}</span>`;
+}
+const chosen = (box) => [...box.querySelectorAll("input:checked")].map(i => i.value);
+
+// ---------- окно прокси ----------
+const W = $("#pxWin"), F = (n) => $(`[name=${n}]`, W);
+let editing = null;   // индекс в FORM.proxies или null для нового
+let copyFrom = "";
+function openProxy(i = null, asCopy = false) {
+  const p = i === null ? {} : FORM.proxies[i];
+  editing = asCopy ? null : i;
+  copyFrom = asCopy ? p.id : "";
+  $("#pxTitle").textContent = i === null ? L.add : asCopy ? L.copy : L.edit;
+  F("line").value = ""; F("password").value = "";
+  F("line").placeholder = (!asCopy && p.preview) ? L.lineSaved + " " + p.preview : "host:port:login:password";
+  F("country").value = p.country || ""; F("isp").value = asCopy ? "" : (p.isp || ""); F("city").value = p.city || "";
+  F("address").value = p.address || ""; F("username").value = p.username || "";
+  F("password").placeholder = p.has_password ? L.pwSaved : "";
+  F("isp_code").value = asCopy ? "" : (p.isp_code || ""); delete F("isp_code").dataset.dirty;
+  if (asCopy) F("isp_code").dataset.dirty = "1";
+  W.dataset.saved = (!asCopy && p.preview) || "";
+  siteToggles($("#pxSites"), new Set(i === null ? [] : sitesOf(p.id).map(s => s.id)));
+  $("#pxErr").textContent = "";
+  updateParse();
+  W.showModal();
+  (asCopy ? F("isp") : F("line")).focus();
+}
+function updateParse() {
+  const p = parseLine(F("line").value), box = $("#pxParse");
+  box.className = "parse" + (p ? (p.bad ? " bad" : " ok") : "");
+  box.innerHTML = parseHtml(p, W.dataset.saved);
+  return p;
+}
+F("line").addEventListener("input", () => {
+  const p = updateParse();
+  if (p && !p.bad) {  // подставляем подписи из строки, если поля пустые
+    if (p.country && !F("country").value) F("country").value = p.country;
+    if (p.city && !F("city").value) F("city").value = p.city;
+    if (p.isp && !F("isp").value) F("isp").value = p.isp;
+  }
+});
+F("isp_code").addEventListener("input", e => e.target.dataset.dirty = "1");
+F("address").addEventListener("change", e => {
+  const p = parseLine(e.target.value);
+  if (p && !p.bad && p.user) { e.target.value = p.host + ":" + p.port; F("username").value = p.user; F("password").value = p.pw; }
+});
+$("#addBtn").onclick = () => openProxy();
+
+function payloadProxy(p) {
+  return { id: p.id, country: p.country, city: p.city, isp: p.isp, address: p.address, username: p.username, password: "", line: "", _key: p.id };
+}
+async function save(proxies, attach, errEl, btn) {
+  errEl.textContent = ""; const label = btn.textContent; btn.disabled = true; btn.textContent = L.saving;
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxies, attach }) });
+    const j = await r.json().catch(() => ({ ok: false, errors: [L.serverErr] }));
+    if (j.ok) { location.href = "/settings/proxies?saved=1"; return; }
+    errEl.textContent = (j.errors || [j.detail || L.serverErr]).join("\n");
+  } catch (_) { errEl.textContent = L.serverErr; }
+  btn.disabled = false; btn.textContent = label;
+}
+$("#pxSave").onclick = () => {
+  if (F("line").value.trim() && parseLine(F("line").value)?.bad) { $("#pxErr").textContent = L.bad; return; }
+  const key = editing === null ? "new-0" : FORM.proxies[editing].id;
+  const item = {
+    id: editing === null ? "" : FORM.proxies[editing].id, copy_from: copyFrom,
+    country: F("country").value, city: F("city").value.trim(), isp: F("isp").value.trim(),
+    address: F("address").value.trim(), username: F("username").value.trim(), password: F("password").value,
+    line: F("line").value.trim(), _key: key,
+    ...(F("isp_code").dataset.dirty ? { isp_code: F("isp_code").value.trim() } : {}),
+  };
+  const proxies = FORM.proxies.map(payloadProxy);
+  if (editing === null) proxies.push(item); else proxies[editing] = item;
+  save(proxies, { [key]: chosen($("#pxSites")) }, $("#pxErr"), $("#pxSave"));
+};
+
+// ---------- удалить ----------
+let delIdx = null;
+function askDelete(i) {
+  delIdx = i; const p = FORM.proxies[i], used = sitesOf(p.id);
+  const name = [p.country, p.isp, p.city].filter(Boolean).join(" · ") || p.id;
+  $("#delText").textContent = used.length ? fmt(L.delUsed, { p: name, sites: used.map(s => s.name || s.id).join(", ") }) : fmt(L.delFree, { p: name });
+  $("#delErr").textContent = ""; $("#delWin").showModal();
+}
+$("#delOk").onclick = () => save(FORM.proxies.filter((_, i) => i !== delIdx).map(payloadProxy), {}, $("#delErr"), $("#delOk"));
+
+// ---------- вставить списком ----------
+const BW = $("#bulkWin");
+let bulkRows = [];
+function bulkParse() {
+  const def = $("#bulkCountry").value;
+  bulkRows = $("#bulkText").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(line => ({ line, p: parseLine(line) }));
+  const good = bulkRows.filter(r => !r.p.bad);
+  $("#bulkPreview").innerHTML = bulkRows.length ? `<div class="scroll"><table class="bulk-table">${bulkRows.map(r => r.p.bad
+      ? `<tr><td colspan="4" style="color:var(--bad)">✕ ${esc(L.bad)}</td></tr>`
+      : `<tr><td><span class="cc">${esc(r.p.country || def || "—")}</span></td><td>${esc(r.p.isp || "—")}</td><td>${esc(r.p.city || "")}</td><td class="mono">${esc(r.p.host)}:${esc(r.p.port)}${r.p.user ? " · " + esc(r.p.user) : ""}</td></tr>`).join("")}</table></div>` : "";
+  $("#bulkSave").disabled = !good.length;
+  $("#bulkSave").textContent = fmt(L.bulkN, { n: good.length });
+}
+$("#bulkText").addEventListener("input", bulkParse);
+$("#bulkCountry").addEventListener("change", bulkParse);
+$("#bulkBtn").onclick = () => { $("#bulkText").value = ""; $("#bulkErr").textContent = ""; siteToggles($("#bulkSites"), new Set()); bulkParse(); BW.showModal(); $("#bulkText").focus(); };
+$("#bulkSave").onclick = () => {
+  const def = $("#bulkCountry").value, sites = chosen($("#bulkSites")), attach = {};
+  const proxies = FORM.proxies.map(payloadProxy);
+  bulkRows.filter(r => !r.p.bad).forEach((r, n) => {
+    const key = "new-" + n; attach[key] = sites;
+    proxies.push({ id: "", country: r.p.country || def, city: r.p.city, isp: r.p.isp, line: r.line, address: "", username: "", password: "", _key: key });
+  });
+  save(proxies, attach, $("#bulkErr"), $("#bulkSave"));
+};
+
+render();
+</script>
+{% endblock %}

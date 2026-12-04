@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ _("set_access") }} · {{ _("settings") }} · BraveRave{% endblock %}
+{% block head %}
+{% include "partials/settings_style.html" %}
+<style>
+.ckgrid { display: flex; flex-direction: column; margin-top: 10px; }
+.ckrow { display: grid; grid-template-columns: minmax(220px, 1.2fr) 2fr minmax(150px, .8fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.ckname { font-weight: 500; }
+.ckctl { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ckctl select, .ckctl input, #checksCard input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; }
+.ckcost { font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .ckrow { grid-template-columns: 1fr; } .ckcost { text-align: left; } }
+</style>
+{% endblock %}
+{% block body %}
+{% include "partials/settings_nav.html" %}
+<div class="card">
+  <h2>{{ _("set_access") }}</h2>
+  {% if not access.admin_set %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_access_open") }}</div>{% endif %}
+  <p class="hint" style="margin:0 0 10px">{{ _("set_access_hint") }}</p>
+  {% if access.admin_weak %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_pw_weak", who=_("set_admin")) }}</div>{% endif %}
+  {% if access.viewer_weak %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_pw_weak", who=_("set_viewer")) }}</div>{% endif %}
+  {% if share.on and share.url %}<div class="msg ok" style="margin-bottom:10px">{{ _("set_share_url") }}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><input id="shareUrl" readonly value="{{ share.url }}" style="flex:1;min-width:220px;font:inherit" onclick="this.select()">
+    <button type="button" class="btn2" id="shareCopy" data-done="{{ _('set_share_copied') }}">{{ _("set_share_copy") }}</button></div>
+    <div class="hint" style="margin-top:6px">{{ _("set_share_note") }}</div></div>
+  {% elif share.on %}<div class="msg partial" style="margin-bottom:10px">{{ _("set_share_wait") }}</div>
+  {% else %}<p class="hint" style="margin:0 0 10px">{{ _("set_share_off") }}</p>{% endif %}
+  {% if phone_urls %}<div class="msg ok" style="margin-bottom:10px">{{ _("set_phone_urls") }} {% for u in phone_urls %}<b>{{ u }}</b>{% if not loop.last %}, {% endif %}{% endfor %}</div>
+  {% else %}<p class="hint" style="margin:0 0 10px">{{ _("set_phone_off") }}</p>{% endif %}
+  <div class="grid">
+    <label class="f">{{ _("set_admin") }} · {{ _("set_login") }}<input id="adminUser" value="{{ access.admin_user }}" autocomplete="off"></label>
+    <label class="f">{{ _("set_new_pw") }}<input id="adminPw" type="password" autocomplete="new-password" placeholder="{{ _('set_pw_is_set') if access.admin_set else _('set_pw_not_set') }}"></label>
+    <label class="f">{{ _("set_viewer") }} · {{ _("set_login") }}<input id="viewerUser" value="{{ access.viewer_user }}" autocomplete="off"></label>
+    <label class="f">{{ _("set_new_pw") }}<input id="viewerPw" type="password" autocomplete="new-password" placeholder="{{ _('set_pw_is_set') if access.viewer_set else _('set_pw_not_set') }}"></label>
+  </div>
+</div>
+
+<div class="bar2">
+  <button type="button" id="save">{{ _("set_save") }}</button>
+  <span class="muted" id="status"></span>
+</div>
+<script>
+const T = { saving: {{ _("set_saving") | tojson }}, serverErr: {{ _("set_server_err") | tojson }} };
+const $ = (s, el = document) => el.querySelector(s);
+const toast = $("#toast"); if (toast.textContent.trim()) { toast.classList.add("show"); setTimeout(() => toast.classList.remove("show"), 2200); history.replaceState(null, "", location.pathname); }
+
+$("#save").onclick = async () => {
+  const access = { admin_user: $("#adminUser").value, admin_password: $("#adminPw").value,
+    viewer_user: $("#viewerUser").value, viewer_password: $("#viewerPw").value };
+  $("#status").textContent = T.saving;
+  const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ access }) });
+  const j = await r.json().catch(() => ({ ok: false, errors: [T.serverErr] }));
+  if (j.ok) { location.href = "/settings/access?saved=1"; return; }
+  $("#status").textContent = "";
+  const box = $("#errors"); box.style.display = ""; box.textContent = (j.errors || [j.detail || "Error"]).join("\n");
+  window.scrollTo(0, 0);
+};
+// Копировать публичную ссылку (start-share.bat)
+(function(){
+  const b = document.getElementById('shareCopy'), inp = document.getElementById('shareUrl');
+  if (!b || !inp) return;
+  b.addEventListener('click', async () => {
+    const label = b.textContent;
+    try { await navigator.clipboard.writeText(inp.value); }
+    catch (e) { inp.select(); document.execCommand('copy'); }
+    b.textContent = b.dataset.done; setTimeout(() => { b.textContent = label; }, 1500);
+  });
+})();
+</script>
+{% endblock %}

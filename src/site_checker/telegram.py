@@ -23,6 +23,10 @@ class TelegramError(Exception):
     pass
 
 
+class TelegramAuthError(TelegramError):
+    """Telegram ответил 401: токен неверный или бот удалён."""
+
+
 def token() -> str:
     return (os.environ.get(ENV) or "").strip()
 
@@ -49,7 +53,7 @@ def _call(method: str, tok: str, payload: dict | None = None, proxy: str = "", t
             hint = " (бот не видит этот чат: добавьте его в канал администратором и проверьте ID)"
         elif "not enough rights" in desc or r.status_code == 403:
             hint = " (у бота нет права публиковать: сделайте его администратором канала)"
-        raise TelegramError(_clean(desc + hint, tok))
+        raise (TelegramAuthError if r.status_code == 401 else TelegramError)(_clean(desc + hint, tok))
     return data.get("result") or {}
 
 
@@ -79,8 +83,20 @@ def send(chat_id: str, text_html: str, tok: str | None = None, proxy: str = "") 
                                    "disable_web_page_preview": True}, proxy)
 
 
-def bot_name(tok: str | None = None, proxy: str = "") -> str:
-    me = _call("getMe", tok if tok is not None else token(), proxy=proxy)
+def valid_shape(tok: str) -> bool:
+    """Токен от @BotFather выглядит как 123456789:AA… (цифры, двоеточие, буквы/цифры/_/-)."""
+    head, _, tail = (tok or "").partition(":")
+    return head.isdigit() and 6 <= len(tail) <= 200 and all(c.isalnum() or c in "_-" for c in tail)
+
+
+def tail(tok: str | None = None) -> str:
+    """Последние 4 символа токена: по ним видно, какой токен сохранён, но сам токен не раскрывается."""
+    tok = tok if tok is not None else token()
+    return tok[-4:] if len(tok) >= 20 else ""
+
+
+def bot_name(tok: str | None = None, proxy: str = "", timeout: float = 15) -> str:
+    me = _call("getMe", tok if tok is not None else token(), proxy=proxy, timeout=timeout)
     return "@" + str(me.get("username") or "?")
 
 

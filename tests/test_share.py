@@ -85,11 +85,11 @@ def test_settings_shows_share_link_and_weak_warning(tmp_path, monkeypatch):
     app = _app(tmp_path, monkeypatch, viewer="1111")
     c = TestClient(app)
     c.post("/login", data={"username": "admin", "password": "Admin-pass-77"})
-    page = c.get("/settings", cookies={"lang": "ru"}).text
+    page = c.get("/settings/access", cookies={"lang": "ru"}).text
     assert "start-share.bat" in page and "Слишком простой пароль" in page
     monkeypatch.setitem(tunnel._state, "proc", object())
     monkeypatch.setitem(tunnel._state, "url", "https://abc-def.trycloudflare.com")
-    page = c.get("/settings", cookies={"lang": "ru"}).text
+    page = c.get("/settings/access", cookies={"lang": "ru"}).text
     assert 'value="https://abc-def.trycloudflare.com"' in page and "Копировать" in page
 
 

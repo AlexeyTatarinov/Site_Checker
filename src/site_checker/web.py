@@ -270,8 +270,19 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             "price_per_gb": cost.price_per_gb, "multiplier": cost.multiplier, "full_mb": cost.full_mb, "quick_kb": cost.quick_kb,
         }
 
-    @app.get("/settings", response_class=HTMLResponse)
-    def settings_page(request: Request, saved: int = 0):
+    SETTINGS_TABS = {"checks": "settings.html", "proxies": "settings_proxies.html", "sites": "settings_sites.html",
+                     "access": "settings_access.html", "alerts": "settings_alerts.html"}
+
+    def proxy_state(health: dict, pid: str) -> str:
+        """Точка у прокси на странице «Прокси»: ok = недавно были настоящие ответы, warn = только сбои прокси, none = нет данных."""
+        h = health.get(pid) or {}
+        if not h.get("last"):
+            return "none"
+        if h.get("good") and h["good"] >= (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(timespec="seconds"):
+            return "ok"
+        return "warn"
+
+    def settings_ctx(request: Request, tab: str, saved: int = 0) -> dict:
         env_path = config_path.parent / ".env"
         raw, parse_err = settings_mod.load_raw(config_path, template_path)
         form = settings_mod.to_form(raw, settings_mod.read_env(env_path))
@@ -281,21 +292,41 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
                 manager.config()
             except ConfigError as e:
                 problem = str(e)
+        health = storage.proxy_health()
+        for p in form["proxies"]:
+            p["state"] = proxy_state(health, p["id"])
+            p["last"] = (health.get(p["id"]) or {}).get("last") or ""
         countries = sorted(((k, v[1]) for k, v in COUNTRIES.items()), key=lambda x: x[1])
-        return render(request, "settings.html", {
-            "form": form, "problem": problem, "saved": saved, "countries": countries,
+        ctx = {
+            "tab": tab, "form": form, "problem": problem, "saved": saved, "countries": countries,
             "running": manager.running,
             "checks": checks_form(raw),
             "pairs": sum(len(s.get("proxies") or []) * (len((s.get("mirrors") or {}).get("main") or []) + len((s.get("mirrors") or {}).get("backup") or [])) * max(1, len(s.get("pages") or [1])) for s in raw.get("sites") or []),
             "traffic": storage.traffic((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")),
-            "phone_urls": [f"http://{ip}:{os.environ['SITE_CHECKER_PUBLIC_PORT']}" for ip in _lan_ips()] if os.environ.get("SITE_CHECKER_PUBLIC_PORT") else [],
-            "access": {"admin_user": auth.admin_user(), "viewer_user": auth.viewer_user(),
-                       "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password()),
-                       "admin_weak": bool(auth.admin_password()) and auth.weak_password(auth.admin_password(), auth.admin_user()),
-                       "viewer_weak": bool(auth.viewer_password()) and auth.weak_password(auth.viewer_password(), auth.viewer_user())},
-            "share": {"on": tunnel.share_mode(), "url": tunnel.public_url()},
-            "alerts": alerts_form(raw),
-        })
+        }
+        if tab == "access":
+            ctx.update({
+                "phone_urls": [f"http://{ip}:{os.environ['SITE_CHECKER_PUBLIC_PORT']}" for ip in _lan_ips()] if os.environ.get("SITE_CHECKER_PUBLIC_PORT") else [],
+                "access": {"admin_user": auth.admin_user(), "viewer_user": auth.viewer_user(),
+                           "admin_set": bool(auth.admin_password()), "viewer_set": bool(auth.viewer_password()),
+                           "admin_weak": bool(auth.admin_password()) and auth.weak_password(auth.admin_password(), auth.admin_user()),
+                           "viewer_weak": bool(auth.viewer_password()) and auth.weak_password(auth.viewer_password(), auth.viewer_user())},
+                "share": {"on": tunnel.share_mode(), "url": tunnel.public_url()},
+            })
+        if tab == "alerts":
+            ctx["alerts"] = alerts_form(raw)
+        ctx["access_warn"] = not auth.admin_password()
+        return ctx
+
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings_page(request: Request, saved: int = 0):
+        return render(request, SETTINGS_TABS["checks"], settings_ctx(request, "checks", saved))
+
+    @app.get("/settings/{tab}", response_class=HTMLResponse)
+    def settings_tab(request: Request, tab: str, saved: int = 0):
+        if tab not in SETTINGS_TABS or tab == "checks":
+            return RedirectResponse("/settings", status_code=303)
+        return render(request, SETTINGS_TABS[tab], settings_ctx(request, tab, saved))
 
     async def json_body(request: Request) -> dict:
         # Только настоящий JSON от страниц программы: обычная HTML-форма с чужого сайта так отправить не может.
@@ -350,7 +381,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             a = Alerts.model_validate(raw.get("alerts") or {})
         except Exception:  # noqa: BLE001
             a = Alerts()
-        return {**a.model_dump(), "token_set": bool(telegram.token()), "push_lib": webpush.available(),
+        return {**a.model_dump(), "token_set": bool(telegram.token()), "token_tail": telegram.tail(), "push_lib": webpush.available(),
                 "subs": storage.count_push_subs(), "log": storage.alert_log(10)}
 
     @app.post("/api/alerts")
@@ -372,7 +403,8 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             "recovery": bool(body.get("recovery")), "lang": i18n.norm(body.get("lang") or "ru"),
             "link": str(body.get("link") or "").strip(),
             "telegram": {"enabled": bool(tg.get("enabled")), "chat_id": str(tg.get("chat_id") or "").strip(),
-                         "proxy": str(tg.get("proxy") or (old.get("telegram") or {}).get("proxy") or "").strip()},
+                         "proxy": str(tg.get("proxy") or (old.get("telegram") or {}).get("proxy") or "").strip(),
+                         "bot_name": str((old.get("telegram") or {}).get("bot_name") or "")},
             "push": {"enabled": bool(push.get("enabled")), "subject": str(push.get("subject") or "").strip(),
                      "admin_proxy_warnings": bool(push.get("admin_proxy_warnings"))},
         }
@@ -386,15 +418,40 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         except Exception as e:  # noqa: BLE001
             return JSONResponse({"ok": False, "errors": [f"Оповещения: {e}"]})
         token = str(tg.get("token") or "").strip()
+        warn = ""
         if token:
-            if len(token) > 200 or not all(c.isalnum() or c in ":_-" for c in token):
-                return JSONResponse({"ok": False, "errors": ["Токен бота выглядит неверно / Bot token looks wrong"]})
+            if not telegram.valid_shape(token):
+                return JSONResponse({"ok": False, "errors": ["Токен бота выглядит неверно: нужен вид 123456789:AA… от @BotFather / "
+                                                             "Bot token looks wrong: it should look like 123456789:AA… from @BotFather"]})
+            # Сразу спрашиваем у Telegram, чей это токен: неверный не сохраняем, а имя бота показываем на странице.
+            try:
+                new["telegram"]["bot_name"] = await asyncio.to_thread(telegram.bot_name, token, new["telegram"]["proxy"], 8)
+            except telegram.TelegramAuthError as e:
+                return JSONResponse({"ok": False, "errors": [f"Telegram не принял токен: {e}"]})
+            except telegram.TelegramError as e:
+                new["telegram"]["bot_name"] = ""
+                warn = f"Токен сохранён, но проверить его не удалось: {e}"
             settings_mod.write_env(config_path.parent / ".env", {telegram.ENV: token})
         if new["telegram"]["enabled"] and not (telegram.token() and new["telegram"]["chat_id"]):
             return JSONResponse({"ok": False, "errors": ["Для Telegram нужны токен бота и ID канала / Telegram needs a bot token and a channel ID"]})
         raw["alerts"] = new
         settings_mod._write_config(config_path, raw)
-        return {"ok": True, "errors": []}
+        return {"ok": True, "errors": [], "warning": warn, "bot": new["telegram"]["bot_name"]}
+
+    @app.post("/api/alerts/telegram-token-clear")
+    async def alerts_token_clear(request: Request):
+        """Убрать токен бота из .env (например, бота сменили). Отправка в Telegram при этом выключается."""
+        from . import telegram
+
+        await json_body(request)
+        settings_mod.write_env(config_path.parent / ".env", {telegram.ENV: ""})
+        raw, err = settings_mod.load_raw(config_path)
+        if not err and raw.get("alerts"):
+            tg = dict((raw["alerts"].get("telegram") or {}))
+            tg.update({"enabled": False, "bot_name": ""})
+            raw["alerts"]["telegram"] = tg
+            settings_mod._write_config(config_path, raw)
+        return {"ok": True}
 
     @app.post("/api/alerts/test")
     async def alerts_test(request: Request):
