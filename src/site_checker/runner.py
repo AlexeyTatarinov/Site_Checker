@@ -58,6 +58,7 @@ def run_all(
         geo_cache: dict[str, GeoResult] = {}
         for p in {j.proxy.id: j.proxy for j in jobs}.values():
             g = geo_cache[p.id] = check_geo(p, cfg.defaults.timeout_s, cfg.defaults.geo_url)
+            storage.touch()
             log(f"proxy {p.id}: ip={g.exit_ip} {g.country}/{g.city} match={g.matches_expected} err={g.error}")
 
         q: queue.Queue[Job] = queue.Queue()
@@ -124,8 +125,10 @@ def run_quick(cfg: Config, storage: Storage, log=print, workers: int = 10) -> tu
     bad: list[tuple[Job, CheckResult]] = []
     error = None
     try:
-        geo_cache = {p.id: check_geo(p, cfg.defaults.timeout_s, cfg.defaults.geo_url)
-                     for p in {j.proxy.id: j.proxy for j in jobs}.values()}
+        geo_cache = {}
+        for p in {j.proxy.id: j.proxy for j in jobs}.values():
+            geo_cache[p.id] = check_geo(p, cfg.defaults.timeout_s, cfg.defaults.geo_url)
+            storage.touch()
 
         for pid, g in geo_cache.items():
             log(f"прокси {pid}: ip={g.exit_ip} {g.country}/{g.city} совпадает={g.matches_expected} ошибка={g.error}")

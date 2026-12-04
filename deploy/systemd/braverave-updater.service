@@ -1,0 +1,9 @@
+[Unit]
+Description=BraveRave: обновление по запросу из дашборда
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@DEPLOY_DIR@/updater.sh request
+TimeoutStartSec=30min

@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .models import CheckResult
@@ -61,6 +62,7 @@ class Storage:
         self.screens_dir = self.data_dir / "screenshots"
         self.db_path = self.data_dir / "checks.db"
         self._lock = threading.Lock()
+        self.last_progress = time.monotonic()  # когда проверка последний раз что-то сделала (для поиска зависаний)
         with self._conn() as c:
             c.executescript(SCHEMA)
             cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
@@ -88,11 +90,16 @@ class Storage:
         with self._lock, self._conn() as c:
             c.execute("UPDATE runs SET finished_at=?, error=? WHERE id=?", (finished_at or _now(), error, run_id))
 
+    def touch(self) -> None:
+        """Проверка жива и движется (вызывается после каждого шага)."""
+        self.last_progress = time.monotonic()
+
     def add_result(self, run_id: int, r: CheckResult, kind: str = "full") -> int:
+        self.touch()
         shot = r.browser.screenshot
         if shot:
             try:
-                shot = str(Path(shot).resolve().relative_to(self.data_dir.resolve()))
+                shot = Path(shot).resolve().relative_to(self.data_dir.resolve()).as_posix()
             except ValueError:
                 pass
         with self._lock, self._conn() as c:
@@ -115,6 +122,55 @@ class Storage:
         """После перезапуска сервера незавершённые прогоны помечаем как прерванные."""
         with self._lock, self._conn() as c:
             c.execute("UPDATE runs SET finished_at=?, error='прервано перезапуском' WHERE finished_at IS NULL", (_now(),))
+
+    def prune(self, keep_days: int, keep_shots_days: int | None = None) -> dict:
+        """Удаляет историю старше keep_days дней и скриншоты старше keep_shots_days (по умолчанию так же).
+
+        Скриншоты лежат по папкам прогонов (screenshots/run_00042), поэтому удаляем папки целиком,
+        а в базе у этих результатов стираем ссылку на картинку. Включается на сервере
+        (SITE_CHECKER_KEEP_DAYS), на своём компьютере по умолчанию ничего не удаляется.
+        """
+        import shutil
+
+        now = datetime.now(timezone.utc)
+        keep_shots_days = keep_days if keep_shots_days is None else keep_shots_days
+        out = {"runs": 0, "results": 0, "shot_dirs": 0}
+        with self._lock, self._conn() as c:
+            if keep_shots_days > 0:
+                cut = (now - timedelta(days=keep_shots_days)).isoformat(timespec="seconds")
+                old = [r[0] for r in c.execute("SELECT id FROM runs WHERE started_at < ? AND finished_at IS NOT NULL", (cut,))]
+                for rid in old:
+                    d = self.screens_dir / f"run_{rid:05d}"
+                    if d.is_dir():
+                        shutil.rmtree(d, ignore_errors=True)
+                        out["shot_dirs"] += 1
+                c.execute("UPDATE results SET screenshot=NULL WHERE screenshot IS NOT NULL AND run_id IN "
+                          "(SELECT id FROM runs WHERE started_at < ? AND finished_at IS NOT NULL)", (cut,))
+                # Папки без прогона в базе (база восстановлена из архива и т. п.), если они тоже старые.
+                if self.screens_dir.is_dir():
+                    known = {r[0] for r in c.execute("SELECT id FROM runs")}
+                    limit = time.time() - keep_shots_days * 86400
+                    for d in self.screens_dir.glob("run_*"):
+                        try:
+                            rid = int(d.name[4:])
+                        except ValueError:
+                            continue
+                        if rid not in known and d.is_dir() and d.stat().st_mtime < limit:
+                            shutil.rmtree(d, ignore_errors=True)
+                            out["shot_dirs"] += 1
+            if keep_days > 0:
+                cut = (now - timedelta(days=keep_days)).isoformat(timespec="seconds")
+                ids = "(SELECT id FROM runs WHERE started_at < ? AND finished_at IS NOT NULL)"
+                out["results"] = c.execute(f"DELETE FROM results WHERE run_id IN {ids}", (cut,)).rowcount
+                out["runs"] = c.execute("DELETE FROM runs WHERE started_at < ? AND finished_at IS NOT NULL", (cut,)).rowcount
+        if out["results"] > 5000:
+            with self._lock:
+                conn = sqlite3.connect(self.db_path, timeout=60)
+                try:
+                    conn.execute("VACUUM")  # вернуть место на диске
+                finally:
+                    conn.close()
+        return out
 
     # --- чтение ---
     def last_runs(self, n: int = 10) -> list[dict]:
@@ -185,7 +241,7 @@ class Storage:
             shot = r.browser.screenshot
             if shot:
                 try:
-                    shot = str(Path(shot).resolve().relative_to(self.data_dir.resolve()))
+                    shot = Path(shot).resolve().relative_to(self.data_dir.resolve()).as_posix()
                 except ValueError:
                     pass
             rows.append((

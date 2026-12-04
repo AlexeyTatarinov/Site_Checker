@@ -23,7 +23,7 @@ from .geo import country_info
 from .mapdata import build_map, hide_proxy_issues
 from markupsafe import Markup, escape
 
-from . import auth, i18n, tunnel
+from . import auth, i18n, tunnel, updater
 from . import settings as settings_mod
 from .geo import COUNTRIES
 from .scheduler import ConfigError, QuickScheduler, ReportWriter, RunManager, Scheduler
@@ -77,6 +77,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     scheduler = Scheduler(manager)
     quick_scheduler = QuickScheduler(manager)
     report_writer = ReportWriter(manager)
+    threads_started = {"on": False}
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -88,6 +89,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             scheduler.start()
             quick_scheduler.start()
             report_writer.start()
+            threads_started["on"] = True
         yield
         report_writer.stop()
         scheduler.stop()
@@ -188,6 +190,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
         ctx = {
             **ctx, "lang": lang, "langs": i18n.LANGS, "role": request.state.role,
             "login_on": auth.login_required(),
+            "updater_on": updater.enabled(),
             "_": lambda key, **kw: i18n.tr(key, lang, **kw),
         }
         return TEMPLATES.TemplateResponse(request, name, ctx)
@@ -551,6 +554,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     def shot(path: str):
         # Отдаём только картинки из папки скриншотов: база, журнал и ключ сессий рядом, их не показываем.
         base = storage.screens_dir.resolve()
+        path = path.replace("\\", "/")  # пути из базы, перенесённой с Windows
         rel = path[len("screenshots/"):] if path.startswith("screenshots/") else path
         f = (base / rel).resolve()
         if base not in f.parents or not f.is_file() or f.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
@@ -575,6 +579,31 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             for r in storage.effective_latest().values()
         ], proxy_secrets(manager.config()))
 
+    # ---- Обновление на сервере (кнопка «Обновить»). Только администратору, только там, где включено. ----
+    def _need_updater():
+        if not updater.enabled():
+            raise HTTPException(404)
+
+    @app.get("/update", response_class=HTMLResponse)
+    def update_page(request: Request):
+        _need_updater()
+        return render(request, "update.html", {"u": updater.view(config_path), "running": manager.running})
+
+    @app.get("/api/update")
+    def update_status():
+        _need_updater()
+        return updater.view(config_path)
+
+    @app.post("/api/update/{action}")
+    async def update_request(request: Request, action: str):
+        _need_updater()
+        await json_body(request)  # только fetch со страницы программы, обычной формой с чужого сайта не отправить
+        if action not in updater.ACTIONS:
+            raise HTTPException(404)
+        ok = updater.request(config_path, action)
+        log.info("Обновление: запрошено %s с адреса %s%s", action, auth.client_ip(request), "" if ok else " (уже идёт)")
+        return JSONResponse({"ok": ok, **updater.view(config_path)}, status_code=200 if ok else 409)
+
     @app.get("/logs", response_class=HTMLResponse)
     def logs(request: Request):
         """Журнал программы (последние строки), для разбора ошибок. Только администратору."""
@@ -593,6 +622,18 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     @app.get("/healthz", dependencies=[])
     def health():
+        # Жива ли программа целиком: веб отвечает (раз мы здесь), фоновые потоки работают и проверка
+        # не зависла. Иначе 503: на сервере Docker пометит контейнер unhealthy, сторож его перезапустит.
+        problem = manager.problem()
+        if not problem and threads_started["on"]:
+            problem = quick_scheduler.overdue()
+        if not problem and threads_started["on"]:
+            dead = [t.name for t in (scheduler, quick_scheduler, report_writer) if not t.is_alive()]
+            if dead:
+                problem = "остановились фоновые потоки: " + ", ".join(dead)
+        if problem:
+            log.error("Проверка здоровья: %s", problem)
+            return JSONResponse({"ok": False, "problem": problem}, status_code=503)
         return {"ok": True, "running": manager.running}
 
     app.state.manager = manager

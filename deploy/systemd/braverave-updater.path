@@ -1,0 +1,9 @@
+[Unit]
+Description=BraveRave: кнопка «Обновить» в дашборде
+
+[Path]
+# STATE_DIR подставляет install.sh
+PathExists=@STATE_DIR@/update/request.json
+
+[Install]
+WantedBy=multi-user.target

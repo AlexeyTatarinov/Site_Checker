@@ -4,6 +4,7 @@
     site-checker run                 один прогон сейчас, результат в базу и в консоль
     site-checker serve               дашборд + проверки по расписанию
     site-checker serve --share       то же + временная публичная ссылка через Cloudflare (start-share.bat)
+    site-checker backup / restore    архив для переезда (export-for-vps.bat, deploy/restore.sh)
 """
 
 from __future__ import annotations
@@ -90,6 +91,12 @@ def main(argv: list[str] | None = None) -> int:
     dm.add_argument("--dir", default="demo", help="куда положить демо-данные")
     dm.add_argument("--port", type=int, default=8000)
     sub.add_parser("quick", help="одна быстрая проверка (только HTML) всех пар")
+    bk = sub.add_parser("backup", help="архив с настройками, паролями, базой и скриншотами (для переезда)")
+    bk.add_argument("--out", help="куда сохранить .zip (по умолчанию папка backup рядом с config.yaml)")
+    bk.add_argument("--no-screens", action="store_true", help="без скриншотов, архив намного меньше")
+    rs = sub.add_parser("restore", help="развернуть архив из backup на этом компьютере")
+    rs.add_argument("archive")
+    rs.add_argument("--force", action="store_true", help="заменить текущие файлы (они будут отложены, не удалены)")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -108,6 +115,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Демо-данные: {cfg_path.parent}. Дашборд: http://127.0.0.1:{args.port}")
         uvicorn.run(create_app(cfg_path, cfg_path.parent / "data", enable_scheduler=False),
                     host="127.0.0.1", port=args.port, log_level="warning")
+        return 0
+
+    if args.cmd == "backup":
+        from .backup import describe, make_backup
+
+        out = make_backup(args.config, args.data, args.out, screens=not args.no_screens)
+        print(f"Готово: {out}\n{describe(out)}\nВ архиве пароли: храните его как пароль.")
+        return 0
+
+    if args.cmd == "restore":
+        from .backup import restore_backup
+
+        try:
+            done = restore_backup(args.archive, args.config, args.data, force=args.force)
+        except (FileExistsError, ValueError) as e:
+            print(f"Не восстановлено: {e}")
+            return 2
+        print(f"Восстановлено файлов: {sum(1 for d in done if not d.startswith(('прежние', 'пути')))}")
+        for d in done:
+            if d.startswith(("прежние", "пути")):
+                print(" ", d)
         return 0
 
     cfg = load_config(args.config)

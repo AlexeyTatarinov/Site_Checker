@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -44,6 +45,8 @@ class RunManager:
         self.running = False          # идёт браузерная проверка (плановая, ручная или по тревоге)
         self.quick_running = False
         self.last_error: str | None = None
+        self.running_since: float | None = None   # для проверки «не зависла ли полная проверка»
+        self.quick_since: float | None = None
 
     def config(self) -> Config:
         try:
@@ -58,6 +61,7 @@ class RunManager:
             if self.running:
                 return False
             self.running = True
+            self.running_since = time.monotonic()
         threading.Thread(target=self._run, args=(trigger,), daemon=True).start()
         return True
 
@@ -71,6 +75,7 @@ class RunManager:
             log.exception("прогон упал")
         finally:
             self.running = False
+            self.running_since = None
 
     def start_quick(self) -> bool:
         """Кнопка «Лёгкая проверка»: один круг лёгких проверок вручную, работает и на паузе, без скриншотов."""
@@ -85,6 +90,7 @@ class RunManager:
         if cfg.demo or self.quick_running or (not manual and not cfg.schedule.is_active(datetime.now().astimezone())):
             return
         self.quick_running = True
+        self.quick_since = time.monotonic()
         try:
             _, bad = run_quick(cfg, self.storage, log=log.info)
             try:
@@ -112,28 +118,69 @@ class RunManager:
                     log.info("тревога: идёт полная проверка, она покроет и эти пары")
                     return
                 self.running = True
+                self.running_since = time.monotonic()
+                self.quick_since = None  # лёгкая часть закончилась, дальше браузер по тревоге (его меряет running_since)
             try:
                 log.warning("тревога: %d пар, запускаю проверку в браузере", len(alarm_jobs))
                 run_all(cfg, self.storage, trigger="alarm", log=log.info, jobs=alarm_jobs, kind="alarm")
             finally:
                 self.running = False
+                self.running_since = None
         except Exception:  # noqa: BLE001
             log.exception("быстрая проверка упала")
         finally:
             self.quick_running = False
+            self.quick_since = None
+
+    # Когда считать проверку зависшей (тогда /healthz отвечает 503, и на сервере сторож перезапускает
+    # программу). Главное правило: 10 минут без единого шага. Один шаг (одна пара или гео одного прокси)
+    # даже при мёртвом прокси укладывается в ~4 минуты, а зависший браузер шагов не делает совсем.
+    # Плюс общий предел на случай, если шаги идут, но проверка почему-то не кончается.
+    NO_PROGRESS_S = 10 * 60
+    MAX_QUICK_S = 30 * 60
+    MAX_FULL_S = 60 * 60
+
+    def problem(self) -> str | None:
+        now = time.monotonic()
+        idle = now - self.storage.last_progress
+        for since, what, cap in ((self.running_since, "полная", self.MAX_FULL_S), (self.quick_since, "лёгкая", self.MAX_QUICK_S)):
+            if not since:
+                continue
+            if now - since > self.NO_PROGRESS_S and idle > self.NO_PROGRESS_S:
+                return f"{what} проверка зависла: {int(idle / 60)} мин без единого шага"
+            if now - since > cap:
+                return f"{what} проверка идёт уже {int((now - since) / 60)} мин"
+        return None
 
 
 class QuickScheduler(threading.Thread):
     """Быстрая проверка каждые quick_interval_min минут."""
 
     def __init__(self, manager: RunManager):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name="quick-checks")
         self.manager = manager
         self._stop = threading.Event()
         self.next_at: datetime | None = None
+        # Для /healthz: идут ли лёгкие проверки по плану. На паузе и вне часов работы не считается.
+        self.active = False
+        self.interval_min = 0
+        self.last_done = time.monotonic()
 
     def stop(self) -> None:
         self._stop.set()
+
+    def overdue(self) -> str | None:
+        """Лёгкие проверки должны идти, а последняя закончилась больше 2,5 интервалов назад."""
+        if not self.active or self.interval_min <= 0:
+            return None
+        m = getattr(self, "manager", None)
+        if m and m.quick_since:
+            return None  # проверка идёт прямо сейчас: за неё отвечает правило «без единого шага»
+        limit = max(2.5 * self.interval_min * 60, 15 * 60)
+        late = time.monotonic() - self.last_done
+        if late > limit:
+            return f"лёгкие проверки не запускаются: последняя закончилась {int(late / 60)} мин назад (интервал {self.interval_min} мин)"
+        return None
 
     def run(self) -> None:
         self._stop.wait(30)  # дать серверу спокойно стартовать
@@ -148,14 +195,19 @@ class QuickScheduler(threading.Thread):
             # Настройки перечитываются каждые 20 секунд: пауза, интервал и часы работы действуют сразу.
             if interval <= 0 or not active:
                 self.next_at = None
+                self.active = False
                 self._stop.wait(20)
                 continue
+            if not self.active:  # только что сняли с паузы или начались часы работы: отсчёт с этого момента
+                self.last_done = time.monotonic()
+            self.active, self.interval_min = True, interval
             now = datetime.now().astimezone()
             due = last_run + timedelta(minutes=interval) if last_run else now
             if now >= due:
                 last_run = now
                 self.next_at = now + timedelta(minutes=interval)
                 self.manager.run_quick_and_alarm()
+                self.last_done = time.monotonic()
             else:
                 self.next_at = due
             self._stop.wait(20)
@@ -163,7 +215,7 @@ class QuickScheduler(threading.Thread):
 
 class Scheduler(threading.Thread):
     def __init__(self, manager: RunManager):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name="schedule")
         self.manager = manager
         self._stop = threading.Event()
         self.next_at: datetime | None = None
@@ -210,7 +262,7 @@ class ReportWriter(threading.Thread):
     """Раз в сутки сохраняет отчёт за вчера в data/reports/ГГГГ-ММ-ДД.json."""
 
     def __init__(self, manager: RunManager):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name="reports-cleanup")
         self.manager = manager
         self._stop = threading.Event()
 
@@ -236,4 +288,27 @@ class ReportWriter(threading.Thread):
                     log.info("сохранён отчёт %s", out)
             except Exception:  # noqa: BLE001
                 log.exception("не удалось сохранить ежедневный отчёт")
+            self._prune()
             self._stop.wait(600)
+
+    _last_prune: float = 0.0
+
+    def _prune(self) -> None:
+        """Раз в сутки удаляет старую историю и скриншоты, если задано SITE_CHECKER_KEEP_DAYS (на сервере 90)."""
+        import os
+
+        try:
+            days = int(os.environ.get("SITE_CHECKER_KEEP_DAYS") or 0)
+            shots = int(os.environ.get("SITE_CHECKER_KEEP_SHOTS_DAYS") or days)
+        except ValueError:
+            return
+        if days <= 0 and shots <= 0 or time.monotonic() - self._last_prune < 86400 and self._last_prune:
+            return
+        self._last_prune = time.monotonic()
+        try:
+            out = self.manager.storage.prune(days, shots)
+            if any(out.values()):
+                log.info("очистка старше %s дн. (скриншоты %s дн.): прогонов %d, результатов %d, папок скриншотов %d",
+                         days, shots, out["runs"], out["results"], out["shot_dirs"])
+        except Exception:  # noqa: BLE001
+            log.exception("очистка старой истории не удалась")
