@@ -4,8 +4,9 @@
 <style>
 .ver { font-family: ui-monospace, Consolas, monospace; background: var(--bg); padding: 1px 6px; border-radius: 6px; }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-button { font: inherit; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
-button.primary { background: var(--accent); color: #fff; }
+.btns button { font: inherit; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+.btns button.primary { background: var(--accent); color: #fff; }
+.btns button.sec { background: transparent; color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
 .state { padding: 10px 14px; border-radius: 8px; margin-top: 12px; }
 .st-ok { background: var(--ok-bg); color: var(--ok); }
@@ -26,12 +27,12 @@ pre.log { margin: 8px 0 0; padding: 10px; background: var(--bg); border-radius: 
 </header>
 
 <div class="card">
-  <div>{{ _("up_running") }}: <span class="ver" id="runVer">{{ u.running.commit }}</span> <span class="hint" id="runDate">{{ u.running.date }}</span></div>
+  <div>{{ _("up_running") }}: <span class="ver" id="runVer">{{ u.running.commit }}</span> <span class="hint" id="runDate"></span></div>
   <div id="avail" style="margin-top:10px"></div>
   <div id="state"></div>
   {% if running %}<p class="hint">⚠ {{ _("up_busy_check") }}</p>{% endif %}
   <div class="btns">
-    <button id="checkBtn">{{ _("up_check") }}</button>
+    <button class="sec" id="checkBtn">{{ _("up_check") }}</button>
     <button class="primary" id="updBtn">{{ _("up_install") }}</button>
   </div>
   <p class="hint" style="margin-top:12px">{{ _("up_note") }}</p>
@@ -63,7 +64,7 @@ let offline = false;
 function draw() {
   const st = u.status || {};
   $("runVer").textContent = u.running.commit;
-  $("runDate").textContent = u.running.date || "";
+  $("runDate").textContent = when(u.running.date);
   const av = u.available || [];
   let a = "";
   if (!st.checked_at) a = `<span class="hint">${esc(L.never)}</span>`;

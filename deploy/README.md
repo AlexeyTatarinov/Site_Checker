@@ -90,8 +90,8 @@ sudo ./deploy/install.sh /root/braverave-2026-12-04_10-00.zip
 | Журнал программы | в дашборде страница `/logs`, или `cd deploy && docker compose logs --tail 100 app` |
 | Перезапуск | `cd deploy && docker compose restart app` |
 | Архив сейчас | `sudo ./deploy/backup.sh` (без скриншотов: `--no-screens`) |
-| Обновить | `sudo ./deploy/update.sh` (сначала архив, потом git pull и пересборка) |
-| Откатить обновление | `sudo ./deploy/update.sh --rollback` |
+| Обновить | кнопка в дашборде **Ещё → Обновление**, или `sudo ./deploy/update.sh` |
+| Откатить обновление | `sudo ./deploy/update.sh --rollback` (неудачное обновление откатывается само) |
 | Развернуть архив | `sudo ./deploy/restore.sh /srv/braverave/backup/braverave-….zip` |
 | Сменить пароли | дашборд → Настройки → Доступ (или `/srv/braverave/.env` и `docker compose restart app`) |
 
@@ -99,6 +99,23 @@ sudo ./deploy/install.sh /root/braverave-2026-12-04_10-00.zip
 хранятся 14 дней (`KEEP_BACKUPS_DAYS` в `deploy/.env`). Чтобы копия лежала ещё и вне сервера, поставьте
 [rclone](https://rclone.org), настройте хранилище и пропишите в `deploy/.env` `OFFSITE=имя:папка`.
 Или включите снимки сервера у провайдера (у Hetzner +20 % к цене).
+
+## Кнопка «Обновить»
+
+Обычный порядок: изменения отправляются в GitHub, потом администратор открывает дашборд →
+**Ещё → Обновление**, видит список новых изменений и нажимает «Обновить». Через 2–5 минут работает
+новая версия. Если она не запустилась за 2 минуты, служба сама возвращает прежнюю (образ
+`braverave:previous` и прежний коммит), а на странице пишет, что случилось. Перед каждым обновлением
+делается архив без скриншотов.
+
+Как устроено. У программы нет доступа к Docker и git: она только кладёт файл
+`/srv/braverave/update/request.json` со словом `check` или `update`. Его видит systemd
+(`braverave-updater.path`) и запускает `deploy/updater.sh` от root. Скрипт принимает только эти два
+слова. Репозиторий и ветку задаёт сервер (`BRANCH` в `deploy/.env`), а не дашборд. Ход обновления
+скрипт пишет в `/srv/braverave/update/status.json`, общий журнал лежит в `/var/log/braverave-update.log`.
+Раз в 6 часов таймер `braverave-updater-check.timer` сам смотрит, есть ли новое.
+Если на сервере правили файлы программы вручную, обновление останавливается и об этом пишет.
+Выключить кнопку можно так: `UPDATER=0` в `deploy/.env`, затем `docker compose up -d`.
 
 ## Готовность к следующим шагам
 
