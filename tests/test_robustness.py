@@ -63,3 +63,36 @@ def test_healthz_reports_stuck_check(tmp_path, monkeypatch):
     m.quick_since = None
     _add_result(app, [])
     assert c.get("/healthz").status_code == 200
+
+
+def test_hang_is_no_progress_not_slowness(tmp_path, monkeypatch):
+    app = _app(tmp_path, monkeypatch)
+    c = TestClient(app)
+    m = app.state.manager
+    now = time.monotonic()
+    # Идёт 25 минут, но шаги делаются: медленная, а не зависшая.
+    m.running_since = now - 25 * 60
+    m.storage.last_progress = now - 60
+    assert c.get("/healthz").status_code == 200
+    # 11 минут ни одного шага: зависла.
+    m.storage.last_progress = now - 11 * 60
+    r = c.get("/healthz")
+    assert r.status_code == 503 and "без единого шага" in r.json()["problem"]
+    # Лёгкая: то же правило.
+    m.running_since = None
+    m.quick_since = now - 12 * 60
+    assert c.get("/healthz").status_code == 503
+    m.storage.touch()
+    assert c.get("/healthz").status_code == 200
+
+
+def test_quick_checks_overdue_but_not_on_pause():
+    from site_checker.scheduler import QuickScheduler
+
+    q = QuickScheduler.__new__(QuickScheduler)
+    q.active, q.interval_min, q.last_done = True, 10, time.monotonic() - 26 * 60
+    assert "не запускаются" in q.overdue()
+    q.last_done = time.monotonic() - 20 * 60
+    assert q.overdue() is None
+    q.active, q.last_done = False, time.monotonic() - 10 * 3600  # пауза: не считается
+    assert q.overdue() is None

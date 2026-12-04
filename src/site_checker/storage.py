@@ -62,6 +62,7 @@ class Storage:
         self.screens_dir = self.data_dir / "screenshots"
         self.db_path = self.data_dir / "checks.db"
         self._lock = threading.Lock()
+        self.last_progress = time.monotonic()  # когда проверка последний раз что-то сделала (для поиска зависаний)
         with self._conn() as c:
             c.executescript(SCHEMA)
             cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
@@ -89,7 +90,12 @@ class Storage:
         with self._lock, self._conn() as c:
             c.execute("UPDATE runs SET finished_at=?, error=? WHERE id=?", (finished_at or _now(), error, run_id))
 
+    def touch(self) -> None:
+        """Проверка жива и движется (вызывается после каждого шага)."""
+        self.last_progress = time.monotonic()
+
     def add_result(self, run_id: int, r: CheckResult, kind: str = "full") -> int:
+        self.touch()
         shot = r.browser.screenshot
         if shot:
             try:

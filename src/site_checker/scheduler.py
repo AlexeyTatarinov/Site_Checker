@@ -119,6 +119,7 @@ class RunManager:
                     return
                 self.running = True
                 self.running_since = time.monotonic()
+                self.quick_since = None  # лёгкая часть закончилась, дальше браузер по тревоге (его меряет running_since)
             try:
                 log.warning("тревога: %d пар, запускаю проверку в браузере", len(alarm_jobs))
                 run_all(cfg, self.storage, trigger="alarm", log=log.info, jobs=alarm_jobs, kind="alarm")
@@ -131,17 +132,24 @@ class RunManager:
             self.quick_running = False
             self.quick_since = None
 
-    # Сколько может идти одна проверка, пока не считаем, что она зависла (тогда /healthz отвечает 503,
-    # и на сервере сторож перезапускает программу). С запасом: 26 пар по ~1 мин в браузере = ~30 мин.
-    MAX_FULL_S = 3 * 3600
-    MAX_QUICK_S = 3600
+    # Когда считать проверку зависшей (тогда /healthz отвечает 503, и на сервере сторож перезапускает
+    # программу). Главное правило: 10 минут без единого шага. Один шаг (одна пара или гео одного прокси)
+    # даже при мёртвом прокси укладывается в ~4 минуты, а зависший браузер шагов не делает совсем.
+    # Плюс общий предел на случай, если шаги идут, но проверка почему-то не кончается.
+    NO_PROGRESS_S = 10 * 60
+    MAX_QUICK_S = 30 * 60
+    MAX_FULL_S = 60 * 60
 
     def problem(self) -> str | None:
         now = time.monotonic()
-        if self.running_since and now - self.running_since > self.MAX_FULL_S:
-            return f"полная проверка идёт уже {int((now - self.running_since) / 60)} мин"
-        if self.quick_since and now - self.quick_since > self.MAX_QUICK_S:
-            return f"лёгкая проверка идёт уже {int((now - self.quick_since) / 60)} мин"
+        idle = now - self.storage.last_progress
+        for since, what, cap in ((self.running_since, "полная", self.MAX_FULL_S), (self.quick_since, "лёгкая", self.MAX_QUICK_S)):
+            if not since:
+                continue
+            if now - since > self.NO_PROGRESS_S and idle > self.NO_PROGRESS_S:
+                return f"{what} проверка зависла: {int(idle / 60)} мин без единого шага"
+            if now - since > cap:
+                return f"{what} проверка идёт уже {int((now - since) / 60)} мин"
         return None
 
 
@@ -153,9 +161,26 @@ class QuickScheduler(threading.Thread):
         self.manager = manager
         self._stop = threading.Event()
         self.next_at: datetime | None = None
+        # Для /healthz: идут ли лёгкие проверки по плану. На паузе и вне часов работы не считается.
+        self.active = False
+        self.interval_min = 0
+        self.last_done = time.monotonic()
 
     def stop(self) -> None:
         self._stop.set()
+
+    def overdue(self) -> str | None:
+        """Лёгкие проверки должны идти, а последняя закончилась больше 2,5 интервалов назад."""
+        if not self.active or self.interval_min <= 0:
+            return None
+        m = getattr(self, "manager", None)
+        if m and m.quick_since:
+            return None  # проверка идёт прямо сейчас: за неё отвечает правило «без единого шага»
+        limit = max(2.5 * self.interval_min * 60, 15 * 60)
+        late = time.monotonic() - self.last_done
+        if late > limit:
+            return f"лёгкие проверки не запускаются: последняя закончилась {int(late / 60)} мин назад (интервал {self.interval_min} мин)"
+        return None
 
     def run(self) -> None:
         self._stop.wait(30)  # дать серверу спокойно стартовать
@@ -170,14 +195,19 @@ class QuickScheduler(threading.Thread):
             # Настройки перечитываются каждые 20 секунд: пауза, интервал и часы работы действуют сразу.
             if interval <= 0 or not active:
                 self.next_at = None
+                self.active = False
                 self._stop.wait(20)
                 continue
+            if not self.active:  # только что сняли с паузы или начались часы работы: отсчёт с этого момента
+                self.last_done = time.monotonic()
+            self.active, self.interval_min = True, interval
             now = datetime.now().astimezone()
             due = last_run + timedelta(minutes=interval) if last_run else now
             if now >= due:
                 last_run = now
                 self.next_at = now + timedelta(minutes=interval)
                 self.manager.run_quick_and_alarm()
+                self.last_done = time.monotonic()
             else:
                 self.next_at = due
             self._stop.wait(20)
