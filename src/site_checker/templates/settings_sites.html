@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}{{ _("set_sites") }} · {{ _("settings") }} · BraveRave{% endblock %}
+{% block head %}{% include "partials/settings_style.html" %}{% endblock %}
+{% block body %}
+{% include "partials/settings_nav.html" %}
+
+<div class="phead">
+  <div><h2>{{ _("set_sites") }}</h2><div class="sub">{{ _("st_intro") }}</div></div>
+  <div class="acts"><button type="button" id="addBtn">{{ _("set_add_site") }}</button></div>
+</div>
+<div id="list"></div>
+
+<dialog class="win" id="stWin" style="width:min(820px, calc(100vw - 24px))">
+  <form method="dialog" class="wh"><h2 id="stTitle"></h2><button class="x" aria-label="✕">✕</button></form>
+  <div class="wb">
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr))">
+      <label class="f">{{ _("set_site_name") }}<input name="name" placeholder="9winz"></label>
+      <label class="f">{{ _("set_title") }}<input name="title" placeholder="{{ _('set_title_ph') }}"></label>
+    </div>
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr))">
+      <label class="f"><span class="sec" style="margin:0"><span>{{ _("set_main") }}</span><span id="nMain"></span></span><textarea name="main" spellcheck="false" placeholder="https://www.site.com&#10;https://www.site2.com"></textarea></label>
+      <label class="f"><span class="sec" style="margin:0"><span>{{ _("set_backup") }}</span><span id="nBackup"></span></span><textarea name="backup" spellcheck="false"></textarea></label>
+    </div>
+    <div>
+      <div class="sec"><span>{{ _("set_via") }}</span><span class="links"><button type="button" id="pAll">{{ _("st_all") }}</button>·<button type="button" id="pNone">{{ _("st_none") }}</button></span></div>
+      <div id="stProxies"></div>
+      <p class="hint" id="stCount"></p>
+    </div>
+  </div>
+  <div class="wf"><span class="err" id="stErr"></span>
+    <button type="button" class="ghost" data-close>{{ _("px_cancel") }}</button>
+    <button type="button" id="stSave">{{ _("set_save") }}</button></div>
+</dialog>
+
+<dialog class="win" id="delWin" style="width:min(460px, calc(100vw - 24px))">
+  <form method="dialog" class="wh"><h2>{{ _("st_del_title") }}</h2><button class="x" aria-label="✕">✕</button></form>
+  <div class="wb"><p style="margin:0" id="delText"></p></div>
+  <div class="wf"><span class="err" id="delErr"></span>
+    <button type="button" class="ghost" data-close>{{ _("px_cancel") }}</button>
+    <button type="button" id="delOk" style="background:var(--bad)">{{ _("set_delete") }}</button></div>
+</dialog>
+
+<script>
+const FORM = {{ form | tojson }};
+const L = {
+  add: {{ _("st_add_title") | tojson }}, edit: {{ _("px_edit") | tojson }}, del_b: {{ _("set_delete") | tojson }},
+  main: {{ _("st_main") | tojson }}, backup: {{ _("st_backup") | tojson }}, via: {{ _("st_via") | tojson }},
+  title: {{ _("st_title_is") | tojson }}, noTitle: {{ _("st_no_title") | tojson }}, noProxy: {{ _("st_no_proxy") | tojson }},
+  checks: {{ _("st_checks") | tojson }}, emptyT: {{ _("st_empty_t") | tojson }}, emptyS: {{ _("st_empty_s") | tojson }},
+  proxiesFirst: {{ _("st_proxies_first") | tojson }}, all: {{ _("st_all") | tojson }}, delText: {{ _("st_del_text") | tojson }},
+  noIsp: {{ _("px_no_isp") | tojson }}, saving: {{ _("set_saving") | tojson }}, serverErr: {{ _("set_server_err") | tojson }},
+  nMirrors: {{ _("st_n_mirrors") | tojson }}, noMirror: {{ _("st_need_mirror") | tojson }}, noCountry: {{ _("set_no_country") | tojson }},
+};
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
+const toast = $("#toast"); if (toast.textContent.trim()) { toast.classList.add("show"); setTimeout(() => toast.classList.remove("show"), 2200); history.replaceState(null, "", location.pathname); }
+let countryName = (c) => c;
+try { const dn = new Intl.DisplayNames([document.documentElement.lang], { type: "region" }); countryName = (c) => { try { return dn.of(c); } catch (_) { return c; } }; } catch (_) {}
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+
+const PX = Object.fromEntries(FORM.proxies.map(p => [p.id, p]));
+const pxName = (p) => [p.isp, p.city].filter(Boolean).join(" · ") || L.noIsp;
+const host = (u) => u.replace(/^https?:\/\//, "").replace(/^www\./, "");
+const lines = (t) => (t || "").split(/[\s,;]+/).filter(Boolean);
+
+function render() {
+  const list = $("#list");
+  if (!FORM.sites.length) { list.innerHTML = `<div class="empty"><b>${esc(L.emptyT)}</b>${esc(L.emptyS)}</div>`; return; }
+  list.innerHTML = `<div class="sgrid">${FORM.sites.map((s, i) => {
+    const main = lines(s.main), backup = lines(s.backup), px = (s.proxies || []).filter(id => PX[id]);
+    return `<div class="scard" data-i="${i}">
+      <div class="top"><div><div class="name">${esc(s.name || s.id)}</div>
+        <div class="hint" style="margin:2px 0 0">${s.title ? fmt(L.title, { t: esc(s.title) }) : esc(L.noTitle)}</div></div>
+        <div class="row"><button type="button" class="ghost" data-act="edit">${esc(L.edit)}</button><button type="button" class="ghost danger" data-act="del">${esc(L.del_b)}</button></div></div>
+      <div><div class="lbl">${esc(L.main)} · ${main.length}</div><div class="mir">${main.map(m => `<span title="${esc(m)}">${esc(host(m))}</span>`).join("") || "—"}</div></div>
+      ${backup.length ? `<div><div class="lbl">${esc(L.backup)} · ${backup.length}</div><div class="mir">${backup.map(m => `<span class="b" title="${esc(m)}">${esc(host(m))}</span>`).join("")}</div></div>` : ""}
+      <div><div class="lbl">${esc(L.via)} · ${px.length}</div>
+        ${px.length ? `<div class="chips">${px.map(id => `<span class="chip"><span class="cc">${esc(PX[id].country || "—")}</span>${esc(pxName(PX[id]))}</span>`).join("")}</div>` : `<div class="warnline">${esc(L.noProxy)}</div>`}</div>
+      <div class="foot"><span>${fmt(L.checks, { m: main.length + backup.length, p: px.length, n: (main.length + backup.length) * px.length })}</span></div>
+    </div>`; }).join("")}</div>`;
+}
+$("#list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const i = +b.closest(".scard").dataset.i;
+  b.dataset.act === "edit" ? openSite(i) : askDelete(i);
+});
+
+// ---------- выбор прокси: по странам ----------
+function proxyPicker(checked) {
+  const box = $("#stProxies");
+  if (!FORM.proxies.length) { box.innerHTML = `<span class="hint">${L.proxiesFirst}</span>`; return; }
+  const groups = {};
+  FORM.proxies.forEach(p => (groups[p.country || ""] ||= []).push(p));
+  const order = Object.keys(groups).sort((a, b) => (a ? countryName(a) : "~").localeCompare(b ? countryName(b) : "~"));
+  box.innerHTML = order.map(c => `<div class="pgroup">
+      <div class="gname">${c ? `<span class="cc">${esc(c)}</span> ${esc(countryName(c))}` : esc(L.noCountry)} <button type="button" data-all="${esc(c)}">${esc(L.all)}</button></div>
+      <div class="togs">${groups[c].map(p => `<label class="tog"><input type="checkbox" value="${esc(p.id)}" data-c="${esc(c)}" ${checked.has(p.id) ? "checked" : ""}><span>${esc(pxName(p))}</span></label>`).join("")}</div>
+    </div>`).join("");
+}
+$("#stProxies").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-all]"); if (!b) return;
+  const boxes = [...$("#stProxies").querySelectorAll(`input[data-c="${CSS.escape(b.dataset.all)}"]`)];
+  const on = !boxes.every(x => x.checked); boxes.forEach(x => x.checked = on); count();
+});
+$("#pAll").onclick = () => { $("#stProxies").querySelectorAll("input").forEach(x => x.checked = true); count(); };
+$("#pNone").onclick = () => { $("#stProxies").querySelectorAll("input").forEach(x => x.checked = false); count(); };
+
+const W = $("#stWin"), F = (n) => $(`[name=${n}]`, W);
+let editing = null;
+function count() {
+  const m = lines(F("main").value).length, b = lines(F("backup").value).length;
+  const p = $("#stProxies").querySelectorAll("input:checked").length;
+  $("#nMain").textContent = m || ""; $("#nBackup").textContent = b || "";
+  $("#stCount").textContent = fmt(L.checks, { m: m + b, p, n: (m + b) * p });
+}
+W.addEventListener("input", count); W.addEventListener("change", count);
+function openSite(i = null) {
+  editing = i; const s = i === null ? {} : FORM.sites[i];
+  $("#stTitle").textContent = i === null ? L.add : (s.name || s.id);
+  F("name").value = s.name || ""; F("title").value = s.title || "";
+  F("main").value = s.main || ""; F("backup").value = s.backup || "";
+  proxyPicker(new Set(s.proxies || []));
+  $("#stErr").textContent = ""; count(); W.showModal(); F("name").focus();
+}
+$("#addBtn").onclick = () => openSite();
+
+async function save(sites, errEl, btn) {
+  errEl.textContent = ""; const label = btn.textContent; btn.disabled = true; btn.textContent = L.saving;
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sites }) });
+    const j = await r.json().catch(() => ({ ok: false, errors: [L.serverErr] }));
+    if (j.ok) { location.href = "/settings/sites?saved=1"; return; }
+    errEl.textContent = (j.errors || [j.detail || L.serverErr]).join("\n");
+  } catch (_) { errEl.textContent = L.serverErr; }
+  btn.disabled = false; btn.textContent = label;
+}
+$("#stSave").onclick = () => {
+  if (!lines(F("main").value).length && !lines(F("backup").value).length) { $("#stErr").textContent = L.noMirror; F("main").focus(); return; }
+  const item = { id: editing === null ? "" : FORM.sites[editing].id, name: F("name").value.trim(), title: F("title").value.trim(),
+    main: F("main").value, backup: F("backup").value, proxies: [...$("#stProxies").querySelectorAll("input:checked")].map(x => x.value) };
+  const sites = FORM.sites.map(s => ({ ...s }));
+  if (editing === null) sites.push(item); else sites[editing] = item;
+  save(sites, $("#stErr"), $("#stSave"));
+};
+let delIdx = null;
+function askDelete(i) {
+  delIdx = i; $("#delText").textContent = fmt(L.delText, { s: FORM.sites[i].name || FORM.sites[i].id });
+  $("#delErr").textContent = ""; $("#delWin").showModal();
+}
+$("#delOk").onclick = () => save(FORM.sites.filter((_, i) => i !== delIdx), $("#delErr"), $("#delOk"));
+render();
+</script>
+{% endblock %}

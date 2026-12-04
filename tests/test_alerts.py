@@ -300,7 +300,8 @@ def test_pwa_files_are_public_and_bell_hidden_while_off(app):
     assert v.get("/api/push/key").status_code == 404
 
 
-def test_save_alerts_keeps_token_secret(app, tmp_path):
+def test_save_alerts_keeps_token_secret(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(telegram, "bot_name", lambda tok, proxy="", timeout=15: "@brave_bot")
     a = _login(app, "admin")
     tok = "123456789:AAFakeTokenValue_abc"
     r = a.post("/api/alerts", json={"enabled": True, "confirm_checks": 3, "lang": "en",
@@ -310,8 +311,9 @@ def test_save_alerts_keeps_token_secret(app, tmp_path):
     cfg_text = (tmp_path / "config.yaml").read_text()
     assert tok not in cfg_text and "-1001" in cfg_text and "confirm_checks: 3" in cfg_text
     assert tok in (tmp_path / ".env").read_text()
-    page = a.get("/settings").text
+    page = a.get("/settings/alerts").text
     assert tok not in page and 'id="alertsCard"' in page
+    assert "@brave_bot" in page and "…_abc" in page and "brave_bot" in (tmp_path / "config.yaml").read_text()
     # основная форма настроек не стирает раздел оповещений
     cfg = app.state.manager.config()
     assert cfg.alerts.enabled and cfg.alerts.telegram.chat_id == "-1001" and cfg.alerts.lang == "en"

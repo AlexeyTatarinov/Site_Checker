@@ -236,6 +236,7 @@ class TelegramAlerts(BaseModel):
     enabled: bool = False
     chat_id: str = ""               # -100… у закрытого канала или @имя у открытого
     proxy: str = ""                 # если api.telegram.org с сервера не открывается: http://host:port
+    bot_name: str = ""              # @имя бота, которое Telegram назвал при сохранении токена (только подпись)
 
 
 class PushAlerts(BaseModel):

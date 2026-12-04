@@ -137,6 +137,19 @@ def to_form(raw: dict, env: dict[str, str]) -> dict:
     return {"proxies": proxies, "sites": sites}
 
 
+def _unchanged(old: dict, f: dict, env: dict[str, str]) -> bool:
+    """Форма прислала прокси без новой строки и пароля, с тем же адресом и логином, что сохранены."""
+    if (f.get("password") or "").strip() or f.get("isp_code") is not None:
+        return False
+    val = str(old.get("proxy") or "")
+    m = _ENV_REF.match(val.strip())
+    if m:
+        val = env.get(m.group(1), "")
+    addr, user, _ = _split_proxy(val)
+    f_addr, f_user, _ = _split_proxy(f.get("address") or "")
+    return f_addr == addr and ((f.get("username") or "").strip() or f_user) == user
+
+
 def _lines(text: str) -> list[str]:
     out = []
     for ln in re.split(r"[\s,;]+", text or ""):
@@ -157,6 +170,10 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
     taken: set[str] = set()
     key_map: dict[str, str] = {}  # ключ прокси в форме (у новых "new-3") → его id в config.yaml
     proxies = []
+    if "proxies" not in form:  # страница «Сайты» шлёт только сайты: прокси остаются как были
+        proxies = [dict(p) for p in raw.get("proxies") or []]
+        for p in proxies:
+            key_map[p.get("id")] = p.get("id")
     for i, f in enumerate(form.get("proxies") or []):
         country = (f.get("country") or "").strip().upper()
         city = (f.get("city") or "").strip()
@@ -179,7 +196,10 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
             item["isp"] = isp
         prev = str(old.get("proxy") or "")
         m = _ENV_REF.match(prev.strip())
-        if line:
+        if old and not line and _unchanged(old, f, env):
+            # Прокси не меняли: оставляем запись как есть (и строку в .env, и прокси прямо в config.yaml).
+            item["proxy"] = old.get("proxy", "")
+        elif line:
             # Строка из генератора провайдера: сохраняем как есть, ничего не дописываем.
             var = m.group(1) if m else env_name(pid)
             env_updates[var] = line
@@ -205,6 +225,22 @@ def apply_form(raw: dict, form: dict, env: dict[str, str]) -> tuple[dict, dict[s
     ids = [p["id"] for p in proxies]
     staken: set[str] = set()
     sites = []
+    if "sites" not in form:  # страница «Прокси» шлёт только прокси: у сайтов убираем удалённые прокси
+        for s in raw.get("sites") or []:
+            s = dict(s)
+            s["proxies"] = [key_map.get(x, x) for x in (s.get("proxies") or []) if key_map.get(x, x) in ids]
+            sites.append(s)
+        # Привязки из окна прокси: {"attach": {"<ключ прокси>": ["id сайта", …]}}
+        for key, sids in (form.get("attach") or {}).items():
+            pid = key_map.get(key)
+            if not pid:
+                continue
+            for s in sites:
+                has = pid in s["proxies"]
+                if s.get("id") in sids and not has:
+                    s["proxies"].append(pid)
+                elif s.get("id") not in sids and has:
+                    s["proxies"].remove(pid)
     for i, f in enumerate(form.get("sites") or []):
         name = (f.get("name") or "").strip()
         main, backup = _lines(f.get("main", "")), _lines(f.get("backup", ""))
@@ -298,15 +334,12 @@ def save(config_path: Path, form: dict, template: Path | None = None) -> list[st
     new, env_updates = apply_form(raw, form, env)
 
     errors = apply_checks(new, form.get("checks") or {})
-    if not new["proxies"]:
-        errors.append("Добавьте хотя бы один прокси.")
-    if not new["sites"]:
-        errors.append("Добавьте хотя бы один сайт.")
+    # Сайт без прокси можно сохранить (он просто не проверяется, на странице «Сайты» это видно),
+    # а пустые списки нужны, чтобы сначала завести прокси, а потом сайты.
     for s in new["sites"]:
-        if not s["proxies"]:
-            errors.append(f"У сайта «{s['name']}» не отмечен ни один прокси (раздел «Проверять через прокси»).")
-        if not s["mirrors"]["main"] and not s["mirrors"].get("backup"):
-            errors.append(f"У сайта «{s['name']}» нет ни одного зеркала.")
+        mir = s.get("mirrors") or {}
+        if not mir.get("main") and not mir.get("backup"):
+            errors.append(f"У сайта «{s.get('name') or s.get('id')}» нет ни одного зеркала.")
     for p, f in zip(new["proxies"], form.get("proxies") or []):
         addr = _split_proxy(f.get("address") or "")[0]
         if addr and not re.fullmatch(r"[^\s:/]+:\d{1,5}", addr):
