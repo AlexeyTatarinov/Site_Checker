@@ -21,6 +21,9 @@ services:
       # Кнопка «Обновить» (Ещё → Обновление). Программа только кладёт просьбу в update/request.json,
       # обновляет служба сервера deploy/updater.sh. Выключить: 0.
       SITE_CHECKER_UPDATER: ${UPDATER:-1}
+      # Сколько дней хранить историю проверок и скриншоты; старше удаляется раз в сутки. 0 = хранить всё.
+      SITE_CHECKER_KEEP_DAYS: ${KEEP_DAYS:-90}
+      SITE_CHECKER_KEEP_SHOTS_DAYS: ${KEEP_SHOTS_DAYS:-90}
     volumes:
       # config.yaml, .env (пароли), data/ (база, скриншоты, отчёты), backup/: всё на диске сервера,
       # переживает обновления и пересборку.

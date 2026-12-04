@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -44,6 +45,8 @@ class RunManager:
         self.running = False          # идёт браузерная проверка (плановая, ручная или по тревоге)
         self.quick_running = False
         self.last_error: str | None = None
+        self.running_since: float | None = None   # для проверки «не зависла ли полная проверка»
+        self.quick_since: float | None = None
 
     def config(self) -> Config:
         try:
@@ -58,6 +61,7 @@ class RunManager:
             if self.running:
                 return False
             self.running = True
+            self.running_since = time.monotonic()
         threading.Thread(target=self._run, args=(trigger,), daemon=True).start()
         return True
 
@@ -71,6 +75,7 @@ class RunManager:
             log.exception("прогон упал")
         finally:
             self.running = False
+            self.running_since = None
 
     def start_quick(self) -> bool:
         """Кнопка «Лёгкая проверка»: один круг лёгких проверок вручную, работает и на паузе, без скриншотов."""
@@ -85,6 +90,7 @@ class RunManager:
         if cfg.demo or self.quick_running or (not manual and not cfg.schedule.is_active(datetime.now().astimezone())):
             return
         self.quick_running = True
+        self.quick_since = time.monotonic()
         try:
             _, bad = run_quick(cfg, self.storage, log=log.info)
             try:
@@ -112,22 +118,38 @@ class RunManager:
                     log.info("тревога: идёт полная проверка, она покроет и эти пары")
                     return
                 self.running = True
+                self.running_since = time.monotonic()
             try:
                 log.warning("тревога: %d пар, запускаю проверку в браузере", len(alarm_jobs))
                 run_all(cfg, self.storage, trigger="alarm", log=log.info, jobs=alarm_jobs, kind="alarm")
             finally:
                 self.running = False
+                self.running_since = None
         except Exception:  # noqa: BLE001
             log.exception("быстрая проверка упала")
         finally:
             self.quick_running = False
+            self.quick_since = None
+
+    # Сколько может идти одна проверка, пока не считаем, что она зависла (тогда /healthz отвечает 503,
+    # и на сервере сторож перезапускает программу). С запасом: 26 пар по ~1 мин в браузере = ~30 мин.
+    MAX_FULL_S = 3 * 3600
+    MAX_QUICK_S = 3600
+
+    def problem(self) -> str | None:
+        now = time.monotonic()
+        if self.running_since and now - self.running_since > self.MAX_FULL_S:
+            return f"полная проверка идёт уже {int((now - self.running_since) / 60)} мин"
+        if self.quick_since and now - self.quick_since > self.MAX_QUICK_S:
+            return f"лёгкая проверка идёт уже {int((now - self.quick_since) / 60)} мин"
+        return None
 
 
 class QuickScheduler(threading.Thread):
     """Быстрая проверка каждые quick_interval_min минут."""
 
     def __init__(self, manager: RunManager):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name="quick-checks")
         self.manager = manager
         self._stop = threading.Event()
         self.next_at: datetime | None = None
@@ -163,7 +185,7 @@ class QuickScheduler(threading.Thread):
 
 class Scheduler(threading.Thread):
     def __init__(self, manager: RunManager):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name="schedule")
         self.manager = manager
         self._stop = threading.Event()
         self.next_at: datetime | None = None
@@ -210,7 +232,7 @@ class ReportWriter(threading.Thread):
     """Раз в сутки сохраняет отчёт за вчера в data/reports/ГГГГ-ММ-ДД.json."""
 
     def __init__(self, manager: RunManager):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name="reports-cleanup")
         self.manager = manager
         self._stop = threading.Event()
 
@@ -236,4 +258,27 @@ class ReportWriter(threading.Thread):
                     log.info("сохранён отчёт %s", out)
             except Exception:  # noqa: BLE001
                 log.exception("не удалось сохранить ежедневный отчёт")
+            self._prune()
             self._stop.wait(600)
+
+    _last_prune: float = 0.0
+
+    def _prune(self) -> None:
+        """Раз в сутки удаляет старую историю и скриншоты, если задано SITE_CHECKER_KEEP_DAYS (на сервере 90)."""
+        import os
+
+        try:
+            days = int(os.environ.get("SITE_CHECKER_KEEP_DAYS") or 0)
+            shots = int(os.environ.get("SITE_CHECKER_KEEP_SHOTS_DAYS") or days)
+        except ValueError:
+            return
+        if days <= 0 and shots <= 0 or time.monotonic() - self._last_prune < 86400 and self._last_prune:
+            return
+        self._last_prune = time.monotonic()
+        try:
+            out = self.manager.storage.prune(days, shots)
+            if any(out.values()):
+                log.info("очистка старше %s дн. (скриншоты %s дн.): прогонов %d, результатов %d, папок скриншотов %d",
+                         days, shots, out["runs"], out["results"], out["shot_dirs"])
+        except Exception:  # noqa: BLE001
+            log.exception("очистка старой истории не удалась")

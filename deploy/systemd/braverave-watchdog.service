@@ -1,0 +1,8 @@
+[Unit]
+Description=BraveRave: сторож (перезапуск зависшей программы)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@DEPLOY_DIR@/watchdog.sh
+TimeoutStartSec=5min

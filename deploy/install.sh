@@ -87,14 +87,15 @@ chown -R "$APP_UID:$APP_UID" "$STATE_DIR"
 chmod 700 "$STATE_DIR"; chmod 600 "$STATE_DIR/.env"
 if [ -n "$NEWPW" ]; then echo -e "    Новые пароли (запишите, потом их можно сменить в Настройки -> Доступ):$NEWPW"; else echo "    Пароли уже заданы (взяты из перенесённого .env)."; fi
 
-say "7/7 Запуск, ежедневный архив и кнопка «Обновить»"
+say "7/7 Запуск, ежедневный архив, сторож и кнопка «Обновить»"
 dc up -d
 mkdir -p "$STATE_DIR/update" && chown "$APP_UID:$APP_UID" "$STATE_DIR/update"
-for unit in braverave-updater.path braverave-updater.service braverave-updater-check.service braverave-updater-check.timer; do
+for unit in braverave-updater.path braverave-updater.service braverave-updater-check.service braverave-updater-check.timer \
+            braverave-watchdog.service braverave-watchdog.timer; do
   sed -e "s#@STATE_DIR@#$STATE_DIR#g" -e "s#@DEPLOY_DIR@#$DEPLOY_DIR#g" "$DEPLOY_DIR/systemd/$unit" > "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now braverave-updater.path braverave-updater-check.timer >/dev/null
+systemctl enable --now braverave-updater.path braverave-updater-check.timer braverave-watchdog.timer >/dev/null
 cat > /etc/cron.d/braverave <<CRON
 # BraveRave: архив каждую ночь в 03:30 по времени сервера, старше ${KEEP_BACKUPS_DAYS} дней удаляются.
 30 3 * * * root $DEPLOY_DIR/backup.sh --quiet >> /var/log/braverave-backup.log 2>&1

@@ -77,6 +77,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
     scheduler = Scheduler(manager)
     quick_scheduler = QuickScheduler(manager)
     report_writer = ReportWriter(manager)
+    threads_started = {"on": False}
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -88,6 +89,7 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
             scheduler.start()
             quick_scheduler.start()
             report_writer.start()
+            threads_started["on"] = True
         yield
         report_writer.stop()
         scheduler.stop()
@@ -620,6 +622,16 @@ def create_app(config_path: str | Path, data_dir: str | Path, enable_scheduler: 
 
     @app.get("/healthz", dependencies=[])
     def health():
+        # Жива ли программа целиком: веб отвечает (раз мы здесь), фоновые потоки работают и проверка
+        # не зависла. Иначе 503: на сервере Docker пометит контейнер unhealthy, сторож его перезапустит.
+        problem = manager.problem()
+        if not problem and threads_started["on"]:
+            dead = [t.name for t in (scheduler, quick_scheduler, report_writer) if not t.is_alive()]
+            if dead:
+                problem = "остановились фоновые потоки: " + ", ".join(dead)
+        if problem:
+            log.error("Проверка здоровья: %s", problem)
+            return JSONResponse({"ok": False, "problem": problem}, status_code=503)
         return {"ok": True, "running": manager.running}
 
     app.state.manager = manager
